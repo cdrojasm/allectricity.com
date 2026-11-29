@@ -13,18 +13,48 @@ map $is_landing $entry_page {
     default /index.html;
 }
 
+# --- Rate limiting (per real client IP) -----------------------------------------------------------------------
+# Behind Railway the TCP peer is internal (100.64.0.0/10) and X-Forwarded-For arrives as "<client>, <edge public IP>":
+# the edge appends its own address, so the RIGHTMOST hop is Railway's edge (a handful of shared IPs), not the visitor.
+# Measured in production logs (2026-11-29): every request carried exactly two hops. The visitor is therefore the hop
+# SECOND from the right; anything a client forges in its own X-Forwarded-For sits further left and is ignored.
+# $client_key holds that hop; if the header has fewer than two hops (direct access) it falls back to the TCP peer.
+# Do NOT use realip here: with the edge not in set_real_ip_from, $remote_addr would become the edge and every visitor
+# would share a few buckets (429s for everyone). X-Forwarded-For/X-Real-IP sent upstream are rewritten from
+# $client_key, so the API (client_ip.py, SPAT_TRUSTED_PROXIES) sees a single, already-resolved hop from this private peer.
+# If Railway ever changes the number of hops in front of this service, adjust the regex below.
+map $http_x_forwarded_for $client_key {
+    default $remote_addr;
+    ~([^,\s]+)\s*,\s*[^,\s]+\s*$ $1;
+}
+limit_req_zone $client_key zone=auth_per_ip:10m rate=10r/m;
+limit_req_zone $client_key zone=api_per_ip:10m rate=20r/s;
+limit_conn_zone $client_key zone=per_ip:10m;
+
 server {
     listen ${PORT};
     listen [::]:${PORT};
     server_name _;
     client_max_body_size 1m;
     client_body_timeout 15s;
+    client_header_timeout 15s;
+    send_timeout 30s;
+    keepalive_timeout 30s;
+    limit_req_status 429;
+    limit_conn_status 429;
+    limit_conn per_ip 40;
 
+    # CSP is Report-Only on purpose: it was written from a source audit (Mercado Pago SDK/Brick, Google Identity,
+    # OSM tiles, Google Fonts) and not yet watched against real traffic. Check the browser console, then rename the
+    # header to Content-Security-Policy (here and in the auth location) once nothing is reported.
     add_header Strict-Transport-Security "max-age=31536000" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
+    add_header Cross-Origin-Opener-Policy "same-origin-allow-popups" always;
+    add_header Cross-Origin-Resource-Policy "same-site" always;
+    add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' https://sdk.mercadopago.com https://*.mercadopago.com https://*.mlstatic.com https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.mlstatic.com https://*.mercadopago.com https://*.mercadolibre.com; connect-src 'self' https://*.mercadopago.com https://*.mercadolibre.com https://accounts.google.com/gsi/; frame-src https://*.mercadopago.com https://*.mercadolibre.com https://accounts.google.com/gsi/; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
 
     resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
     set $api_upstream ${API_UPSTREAM};
@@ -32,12 +62,37 @@ server {
     root /usr/share/nginx/html;
     index index.html;
 
-    location /api/ {
+    # Credentials endpoints: stricter bucket per client IP, never cached.
+    location ^~ /api/v1/auth/ {
+        limit_req zone=auth_per_ip burst=5 nodelay;
         proxy_pass http://$api_upstream$request_uri;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $client_key;
+        # Overwrite (not append) so a client-sent X-Forwarded-For never reaches the API.
+        proxy_set_header X-Forwarded-For $client_key;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+        # add_header in a location replaces the server-level ones, so they are repeated here.
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Cross-Origin-Opener-Policy "same-origin-allow-popups" always;
+        add_header Cross-Origin-Resource-Policy "same-site" always;
+        add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' https://sdk.mercadopago.com https://*.mercadopago.com https://*.mlstatic.com https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.mlstatic.com https://*.mercadopago.com https://*.mercadolibre.com; connect-src 'self' https://*.mercadopago.com https://*.mercadolibre.com https://accounts.google.com/gsi/; frame-src https://*.mercadopago.com https://*.mercadolibre.com https://accounts.google.com/gsi/; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+        add_header Cache-Control "no-store" always;
+    }
+
+    location /api/ {
+        limit_req zone=api_per_ip burst=40 nodelay;
+        proxy_pass http://$api_upstream$request_uri;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $client_key;
+        # Overwrite (not append) so a client-sent X-Forwarded-For never reaches the API.
+        proxy_set_header X-Forwarded-For $client_key;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 120s;
     }

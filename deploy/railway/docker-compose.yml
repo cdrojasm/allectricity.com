@@ -17,7 +17,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/local/docker/Dockerfile.api
-    command: ["uvicorn", "src.infrastructure.entrypoint.api.main:app", "--host", "0.0.0.0", "--port", "${PORT:-8000}"]
+    command: ["uvicorn", "src.infrastructure.entrypoint.api.main:app", "--host", "0.0.0.0", "--port", "${PORT:-8000}", "--no-proxy-headers"]
     environment:
       SPAT_POTENTIAL_ENGINE_URL: http://potential-engine:8080
       OCR_SERVICE_URL: http://ocr:8080

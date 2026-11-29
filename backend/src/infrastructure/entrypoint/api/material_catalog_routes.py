@@ -16,6 +16,7 @@ from src.infrastructure.services import material_catalog_discovery
 from src.infrastructure.security.middleware import require
 
 
+from src.infrastructure.security.input_limits import BoundedDict, ShortStr
 router = APIRouter(prefix="/api/v1/material-catalog", tags=["material-catalog"])
 
 
@@ -25,7 +26,7 @@ class AssistantMessage(BaseModel):
 
 
 class CatalogAssistantRequest(BaseModel):
-    geography: dict[str, str] = Field(default_factory=dict)
+    geography: dict[str, str] = Field(default_factory=dict, max_length=10)
     design_context: str = Field(default="", max_length=12000)
     messages: list[AssistantMessage] = Field(min_length=1, max_length=16)
 

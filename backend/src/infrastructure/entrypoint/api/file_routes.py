@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field
 
 from src.infrastructure.entrypoint.worker.tasks import scan_file_upload
 from src.infrastructure.security.middleware import require
+from src.infrastructure.security import webhook_replay
+from src.infrastructure.security.input_limits import BoundedDict
 from src.infrastructure.storage.object_storage import ObjectStorage
 
 router = APIRouter(prefix="/api/v1/files", tags=["files"])
@@ -41,7 +43,7 @@ class UploadRequest(BaseModel):
 
 @router.post("/events/minio", include_in_schema=False)
 async def minio_object_event(
-    payload: dict,
+    payload: BoundedDict,
     request: Request,
     authorization: str | None = Header(default=None),
 ):
@@ -49,7 +51,7 @@ async def minio_object_event(
     expected = os.getenv("MINIO_WEBHOOK_AUTH_TOKEN", "")
     # MinIO sends "Bearer <token>" unless the configured token contains a space.
     provided = (authorization or "").removeprefix("Bearer ")
-    if not expected or not hmac.compare_digest(provided, expected):
+    if not expected or not webhook_replay.constant_time_equals(provided, expected):
         raise HTTPException(401, "Invalid MinIO notification credentials")
     queued = 0
     for record in payload.get("Records", []):

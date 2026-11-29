@@ -39,6 +39,10 @@ def audit(db, actor_id, action, target_id):
         target_id=target_id,
         created_at=now(),
     )
+    # Mirror into the security audit trail, atomically with the change. Never pass secrets here.
+    from src.infrastructure.security.audit import event_values
+
+    db.add("security_audit_events", **event_values(action, actor_id=actor_id, detail={"target_id": target_id}))
 
 
 def revoke_sessions(db, user_id):
@@ -111,29 +115,30 @@ class IdentityService:
         self.store, self.tokens, self.passwords = store, tokens, passwords
         self.external, self.cipher, self.settings = external, cipher, settings
         self.dummy_hash = passwords.hash(secrets.token_urlsafe(32))
+        from src.application.use_cases.login_guard import LoginGuard
+        from src.infrastructure.security.audit import SecurityAudit
+
+        self.guard = LoginGuard(store, settings)
+        self.sec_audit = SecurityAudit(store)
 
     def throttle(self, action, key, limit=10, seconds=300):
-        bucket = digest(action + ":" + key)
-        exceeded = False
-        with self.store.transaction(write=True) as db:
-            row = db.one("rate_limits", bucket=bucket)
-            if row is None:
-                db.add(
-                    "rate_limits",
-                    id=uid(),
-                    bucket=bucket,
-                    window_start=now(),
-                    attempts=1,
-                )
-            elif row["window_start"] + seconds <= now():
-                db.change("rate_limits", row["id"], window_start=now(), attempts=1)
-            else:
-                db.change("rate_limits", row["id"], attempts=row["attempts"] + 1)
-                exceeded = row["attempts"] >= limit
-        if exceeded:
-            raise ServiceError(429, "Too many attempts; try again later")
+        # Shared counter (Redis or the rate_limits table) so the limit holds across instances.
+        from src.infrastructure.security.rate_limit import RateLimited, RateLimiter
+        import os
 
-    def _session(self, db, user, refresh=True):
+        if getattr(self, "_limiter", None) is None:
+            self._limiter = RateLimiter(redis_url=os.getenv("SPAT_REDIS_URL") or None, store=self.store)
+        decision = self._limiter.hit(action + ":" + key, limit, seconds, shared=True)
+        if not decision.allowed:
+            raise RateLimited(decision, "Too many attempts; try again later")
+
+    def _session(self, db, user, refresh=True, device=None):
+        linked = None
+        if refresh and user["kind"] == "human":
+            # Imported here: devices.py imports helpers from this module.
+            from src.application.use_cases import devices
+
+            linked = devices.attach(db, user, device)
         session = db.add(
             "auth_sessions",
             id=uid(),
@@ -146,9 +151,13 @@ class IdentityService:
                 else self.settings.access_seconds
             ),
             revoked_at=None,
+            device_row_id=linked["id"] if linked else None,
         )
         db.change("users", user["id"], last_login_at=now())
-        return self._pair(db, user, session, refresh)
+        result = self._pair(db, user, session, refresh)
+        if linked:
+            result["device"] = devices.device_summary(linked)
+        return result
 
     def _pair(self, db, user, session, refresh=True):
         response = {
@@ -173,7 +182,28 @@ class IdentityService:
             )
         return response
 
-    def login(self, email, password):
+    def login(self, email, password, device=None):
+        """Lockout (per account, per IP) around `_login`; failures are audited outside its transaction."""
+        from src.infrastructure.security.audit import current_context
+
+        email = email.lower()
+        ip = current_context().get("ip") or "unknown"
+        self.guard.check(email, ip)
+        try:
+            result = self._login(email, password, device=device)
+        except ServiceError as exc:
+            if exc.status == 401:
+                self._auth_failed("auth.login_failed", email, ip)
+            raise
+        self.guard.success(email)
+        return result
+
+    def _auth_failed(self, event, email, ip):
+        self.sec_audit.record(event, outcome="fail", detail={"email_sha256": digest(email)[:16]})
+        for kind, detail in self.guard.failure(email, ip):
+            self.sec_audit.record(kind, outcome="blocked", detail={**detail, "email_sha256": digest(email)[:16]})
+
+    def _login(self, email, password, device=None):
         self.throttle("login_account", email.lower())
         with self.store.transaction(write=True) as db:
             user = db.one("users", email=email.lower())
@@ -189,7 +219,7 @@ class IdentityService:
             ):
                 raise ServiceError(401, "Invalid credentials")
             audit(db, user["id"], "auth.login", user["id"])
-            return self._session(db, user)
+            return self._session(db, user, device=device)
 
     def client_credentials(self, client_id, client_secret):
         self.throttle("client", client_id)
@@ -203,7 +233,7 @@ class IdentityService:
             audit(db, user["id"], "auth.client_credentials", user["id"])
             return self._session(db, user, refresh=False)
 
-    def google(self, token):
+    def google(self, token, device=None):
         identity = self.external.verify(token)
         with self.store.transaction(write=True) as db:
             user = db.one(
@@ -231,7 +261,7 @@ class IdentityService:
             if not user["active"] or user["kind"] != "human":
                 raise ServiceError(401, "Account unavailable")
             audit(db, user["id"], "auth.google", user["id"])
-            return self._session(db, user)
+            return self._session(db, user, device=device)
 
     def _link_google(self, db, user, identity):
         """Google proved the mailbox, so its identity is attached to the account with that email.
@@ -283,7 +313,15 @@ class IdentityService:
                 raise ServiceError(401, "Session revoked or expired")
             return principal_for(db, user, session["id"])
 
-    def refresh(self, token):
+    def refresh(self, token, device=None):
+        try:
+            return self._refresh(token, device=device)
+        except ServiceError as exc:
+            if exc.status == 401:
+                self.sec_audit.record("auth.refresh_failed", outcome="fail", detail={"reason": exc.message})
+            raise
+
+    def _refresh(self, token, device=None):
         error = None
         result = None
         with self.store.transaction(write=True) as db:
@@ -313,6 +351,10 @@ class IdentityService:
                 session["expires_at"] = now() + self.settings.refresh_seconds
                 db.change("auth_sessions", session["id"], expires_at=session["expires_at"])
                 result = self._pair(db, user, session)
+                audit(db, user["id"], "auth.refresh", session["id"])
+                from src.application.use_cases import devices
+
+                result["device"] = devices.device_summary(devices.touch_session_device(db, session, user, device))
         # Raise AFTER commit so reuse detection really revokes the family.
         if error:
             raise error
@@ -365,11 +407,24 @@ class IdentityService:
                     last_error=None,
                 )
                 audit(db, user["id"], "auth.password_reset_requested", user["id"])
+            else:
+                # Decoy work so unknown/ineligible accounts cost about the same as real ones.
+                decoy = secrets.token_urlsafe(48)
+                digest(decoy)
+                self.cipher.encrypt(json.dumps({"recipient": email.lower(), "url": self.settings.reset_url + "#token=" + decoy}))
         return {
             "message": "If the account is eligible, a password reset email will be sent"
         }
 
     def reset_password(self, token, password):
+        try:
+            return self._reset_password(token, password)
+        except ServiceError as exc:
+            if exc.status == 400:
+                self.sec_audit.record("auth.password_reset_failed", outcome="fail")
+            raise
+
+    def _reset_password(self, token, password):
         with self.store.transaction(write=True) as db:
             reset = db.one("password_resets", token_hash=digest(token))
             if (

@@ -89,6 +89,8 @@ auth_sessions = Table(
     Column("created_at", BigInteger, nullable=False),
     Column("expires_at", BigInteger, nullable=False),
     Column("revoked_at", BigInteger),
+    # Fila de user_devices (sin FK: la tabla se declara en device_repository); None en sesiones M2M y antiguas.
+    Column("device_row_id", String(36), index=True),
 )
 refresh_tokens = Table(
     "refresh_tokens",
@@ -571,4 +573,41 @@ billing_licenses = Table(
     Column("revoked_at", BigInteger),
     CheckConstraint("months > 0", name="ck_billing_license_months"),
 )
+# Security hardening: append-only audit trail, progressive lockout state and per-IP distinct-email attempts.
+security_audit_events = Table(
+    "security_audit_events",
+    metadata,
+    key(),
+    Column("ts", BigInteger, nullable=False),
+    Column("event_type", String(80), nullable=False),
+    Column("actor_id", String(36)),
+    Column("ip", String(64)),
+    Column("user_agent", String(256)),
+    Column("request_id", String(64)),
+    Column("outcome", String(16), nullable=False),
+    Column("detail", JSON, nullable=False),
+)
+Index("ix_security_audit_ts", security_audit_events.c.ts)
+Index("ix_security_audit_type_ts", security_audit_events.c.event_type, security_audit_events.c.ts)
+Index("ix_security_audit_actor_ts", security_audit_events.c.actor_id, security_audit_events.c.ts)
+auth_lockouts = Table(
+    "auth_lockouts",
+    metadata,
+    key(),
+    Column("bucket", String(64), nullable=False, unique=True),
+    Column("scope", String(10), nullable=False),
+    Column("failures", BigInteger, nullable=False),
+    Column("level", BigInteger, nullable=False),
+    Column("locked_until", BigInteger, nullable=False),
+    Column("last_failure_at", BigInteger, nullable=False),
+)
+auth_ip_attempts = Table(
+    "auth_ip_attempts",
+    metadata,
+    key(),
+    Column("ip_bucket", String(64), nullable=False),
+    Column("email_hash", String(64), nullable=False),
+    Column("ts", BigInteger, nullable=False),
+)
+Index("ix_auth_ip_attempts_ip_ts", auth_ip_attempts.c.ip_bucket, auth_ip_attempts.c.ts)
 TABLES ={table.name: table for table in metadata.tables.values()}

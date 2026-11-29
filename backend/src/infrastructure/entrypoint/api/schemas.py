@@ -10,6 +10,7 @@ from src.infrastructure.calculations.conductor_thermal_profiles import (
     DEFAULT_THERMAL_PROFILE, DEFAULT_VOLTAGE_LEVEL, IEEE80_PROFILE, thermal_material_ids, thermal_mode)
 
 
+from src.infrastructure.security.input_limits import BoundedDict, ShortStr
 class StrictRequestModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -62,7 +63,7 @@ class SoilMeasurementsRequest(StrictRequestModel):
     measurements: list[SoilMeasurementRequest] = Field(min_length=4, max_length=200)
     outlier_threshold: float = Field(default=0.15, gt=0, lt=1)
     layer_count: int = Field(default=2, ge=2, le=8)
-    source: dict | None = None
+    source: BoundedDict | None = None
 
 
 class SoilFileImportRequest(StrictRequestModel):
@@ -346,7 +347,7 @@ class GroundingArtifactRequest(StrictRequestModel):
     geometry: ArtifactGeometryRequest | None = None
     soil_layers: list[ArtifactSoilLayerRequest] = Field(default_factory=list, max_length=8)
     soil_measurements: SoilMeasurementsRequest | None = None
-    soil_model: dict | None = None
+    soil_model: BoundedDict | None = None
     fault: ArtifactFaultRequest = Field(default_factory=ArtifactFaultRequest)
     conductor: GroundingConductorRequest = Field(default_factory=GroundingConductorRequest)
     compliance: list[ComplianceStandard] = Field(default_factory=default_grounding_compliance, max_length=30,
@@ -549,7 +550,7 @@ class ProjectRequest(BaseModel):
     city: str | None = Field(default=None, max_length=120)
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
-    attachments: list[dict] = Field(default_factory=list, max_length=30)
+    attachments: list[BoundedDict] = Field(default_factory=list, max_length=30)
 
     @model_validator(mode="after")
     def coordinates_are_a_pair(self):

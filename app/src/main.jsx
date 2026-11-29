@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { BrandMark } from "./components/BrandMark.jsx";
 import { createRoot } from "react-dom/client";
-import { CircleAlert, CircleHelp, CreditCard, Layers, LayoutGrid, LogOut, PackageSearch, UserCog, X } from "lucide-react";
+import { CircleAlert, CircleHelp, CreditCard, Laptop, Layers, LayoutGrid, LogOut, PackageSearch, UserCog, X } from "lucide-react";
 import { IconButton } from "./shared.jsx";
 import { Login, ProjectsPage, ResetPasswordPage } from "./components/ProjectPages.jsx";
 import { DashboardPage } from "./components/DashboardPage.jsx";
@@ -10,6 +10,7 @@ import { PublicStudyPage } from "./components/StudyPage.jsx";
 import { MaterialCatalogSuite } from "./components/MaterialCatalogSuite.jsx";
 import { UsersAdminPage } from "./components/UsersAdminPage.jsx";
 import { BillingPage } from "./components/BillingPage.jsx";
+import { DevicesPage } from "./components/DevicesPage.jsx";
 import { EXPIRED_EVENT, installAuthenticatedFetch } from "./authFetch.js";
 import "./styles.css";
 
@@ -21,7 +22,7 @@ if (/^\/app(\/|$)/.test(window.location.pathname)) {
 const roleLabels = { super_admin: "Administrador", user_admin: "Administrador de usuarios", designer: "Diseñador", viewer: "Solo lectura" };
 
 // Account menu under the avatar: it never signs out on a single click.
-function AccountMenu({ user, onHome, onPlans, onLogout }) {
+function AccountMenu({ user, onHome, onPlans, onDevices, onLogout }) {
   const [open, setOpen] = useState(false);
   const box = React.useRef(null);
   useEffect(() => {
@@ -41,6 +42,7 @@ function AccountMenu({ user, onHome, onPlans, onLogout }) {
       <div className="account-menu-user"><span className="avatar static">{initials}</span><div><strong>{name}</strong><small>{user.email}</small><small>{(user.roles || []).map((role) => roleLabels[role] || role).join(", ")}</small></div></div>
       <button role="menuitem" onClick={run(onHome)}><LayoutGrid size={15} />Inicio</button>
       <button role="menuitem" onClick={run(onPlans)}><CreditCard size={15} />Ir a mi plan</button>
+      <button role="menuitem" onClick={run(onDevices)}><Laptop size={15} />Mis dispositivos</button>
       <button role="menuitem" className="danger" onClick={run(onLogout)}><LogOut size={15} />Cerrar sesión</button>
     </div>}
   </div>;
@@ -134,6 +136,8 @@ function App() {
         setActiveProject(null); setTab("catalog");
       } else if (window.location.pathname === "/plans") {
         setActiveProject(null); setTab("plans");
+      } else if (window.location.pathname === "/devices") {
+        setActiveProject(null); setTab("devices");
       } else if (window.location.pathname === "/users" && user?.roles?.includes("super_admin")) {
         setActiveProject(null); setTab("users");
       } else {
@@ -171,6 +175,11 @@ function App() {
     window.history.pushState({}, "", "/plans");
     setActiveProject(null);
     setTab("plans");
+  }
+  function showDevices() {
+    window.history.pushState({}, "", "/devices");
+    setActiveProject(null);
+    setTab("devices");
   }
   function showUsers() {
     window.history.pushState({}, "", "/users");
@@ -226,10 +235,10 @@ function App() {
         </div>
         <div className="rail-bottom">
           <IconButton title="Documentación" aria-label="Abrir documentación" onClick={() => window.open("/ayuda", "_blank", "noopener,noreferrer")}><CircleHelp size={20} /></IconButton>
-          <AccountMenu user={user} onHome={showDashboard} onPlans={showPlans} onLogout={logout} />
+          <AccountMenu user={user} onHome={showDashboard} onPlans={showPlans} onDevices={showDevices} onLogout={logout} />
         </div>
       </nav>
-      {tab === "users" && canManageUsers ? <UsersAdminPage token={token} onNotice={setNotice} /> : tab === "plans" ? <BillingPage token={token} user={user} onNotice={setNotice} /> : tab === "projects" ? <ProjectsPage token={token} onNotice={setNotice} onOpen={openProject} /> : tab === "catalog" ? <MaterialCatalogSuite token={token} userId={user.id} initialProjectId={catalogProjectId} onNotice={setNotice} /> : activeProject ? <ProjectChatWorkspace onOpenCatalog={showCatalog} project={activeProject} token={token} userId={user.id} onBack={showProjects} onNotice={setNotice} /> : <DashboardPage token={token} user={user} lastVisit={lastVisit} onOpen={openProject} onShowProjects={showProjects} />}
+      {tab === "devices" ? <DevicesPage token={token} onNotice={setNotice} /> : tab === "users" && canManageUsers ? <UsersAdminPage token={token} onNotice={setNotice} /> : tab === "plans" ? <BillingPage token={token} user={user} onNotice={setNotice} /> : tab === "projects" ? <ProjectsPage token={token} onNotice={setNotice} onOpen={openProject} /> : tab === "catalog" ? <MaterialCatalogSuite token={token} userId={user.id} initialProjectId={catalogProjectId} onNotice={setNotice} /> : activeProject ? <ProjectChatWorkspace onOpenCatalog={showCatalog} project={activeProject} token={token} userId={user.id} onBack={showProjects} onNotice={setNotice} /> : <DashboardPage token={token} user={user} lastVisit={lastVisit} onOpen={openProject} onShowProjects={showProjects} />}
       {notice && (
         <div className="toast" role="status">
           <CircleHelp size={18} />

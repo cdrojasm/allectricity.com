@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
 from src.infrastructure.billing import mercadopago
+from src.infrastructure.security import webhook_replay
 from src.infrastructure.entrypoint.worker.tasks import process_mercadopago_event
 
 log = logging.getLogger(__name__)
@@ -74,6 +75,10 @@ async def _receive(url_mode, request: Request):
     if mode is None:
         log.warning("Mercado Pago %s webhook rejected: invalid x-signature", url_mode)
         raise HTTPException(401, "Invalid Mercado Pago signature")
+    if not webhook_replay.timestamp_fresh(mercadopago.parse_signature(request.headers.get("x-signature"))[0]):
+        # Signed correctly but outside the time window: a replayed capture or a badly skewed sender.
+        log.warning("Mercado Pago %s webhook rejected: x-signature ts outside the allowed window", url_mode)
+        raise HTTPException(401, "Stale Mercado Pago notification")
     if mode != url_mode:
         log.info("Mercado Pago notification at the %s URL is signed with the %s secret", url_mode, mode)
     try:
