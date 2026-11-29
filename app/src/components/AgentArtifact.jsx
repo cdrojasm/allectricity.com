@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Activity, Box, ChevronRight, ExternalLink, Eye, FileText, PencilRuler, RefreshCw, Rotate3d, Settings2, Sparkles, Undo2, X } from "lucide-react";
 import { SurfacePotentialMap } from "./GroundingCalculations.jsx";
 import TopologyPreview from "./TopologyPreview.jsx";
@@ -537,9 +537,16 @@ function MatherraDialog({ project, token, artifact, onClose, onShowResults, onOp
 const Surface3D = lazy(() => import("./Surface3D.jsx"));
 
 
-function AgentResultsPanel({ project, conversation, token, refreshKey, onSuggestion, onOpenMatherra, onCandidateApplied, onNavigate, onOpenPlan }) {
+function AgentResultsPanel({ project, conversation, token, refreshKey, onSuggestion, onOpenMatherra, onCandidateApplied, onNavigate, onOpenPlan, onCalculationSettled }) {
   const [artifact, setArtifact] = useState(null);
   const [calculation, setCalculation] = useState(null);
+  // A calculation started from this tab must reach the project header (its status badge), not only this panel.
+  const settledNotified = useRef(null);
+  useEffect(() => {
+    if (!calculation?.id || !["completed", "failed"].includes(calculation.status) || settledNotified.current === calculation.id) return;
+    settledNotified.current = calculation.id;
+    onCalculationSettled?.(calculation);
+  }, [calculation?.id, calculation?.status]);
   const [geometry, setGeometry] = useState(null);
   const [freshness, setFreshness] = useState(null);
   const [show3d, setShow3d] = useState(false);

@@ -23,6 +23,8 @@ test("validation reports bad anchors, ids, audiences and step counts", () => {
   assert.ok(validateTour({ ...welcome, steps: [] }).length);
   assert.ok(validateTour({ ...welcome, steps: Array(6).fill(step("a")) }).length);
   assert.ok(validateTour({ ...welcome, kind: "release" }).some((e) => e.includes("since_release")));
+  assert.ok(validateTour({ ...welcome, kind: "release", since_release: "2026-12" }).some((e) => e.includes("title")), "a release tour needs a title for «Novedad · …»");
+  assert.deepEqual(validateTour({ ...welcome, kind: "release", since_release: "2026-12", title: "Algo nuevo" }), []);
   assert.equal(anchorName("[data-tour=\"ok-1\"]"), "ok-1");
   assert.equal(anchorName(".data-tour"), null);
 });

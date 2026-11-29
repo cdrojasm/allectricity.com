@@ -24,6 +24,7 @@ export function validateTour(tour, fileName = "") {
   const audience = tour.audience;
   if (!(AUDIENCES.has(audience) || /^role:[a-z_]+$/.test(audience || ""))) fail(`audience inválida: ${JSON.stringify(audience)}`);
   if (kindOf(tour) === "release" && !tour.since_release) fail("un tour de release requiere since_release (p. ej. 2026-12)");
+  if (kindOf(tour) === "release" && !String(tour.title || "").trim()) fail("un tour de release requiere title (se muestra en «Novedad · …»)");
   if (!Array.isArray(tour.steps) || !tour.steps.length || tour.steps.length > MAX_STEPS) fail(`steps debe tener de 1 a ${MAX_STEPS} paradas`);
   (Array.isArray(tour.steps) ? tour.steps : []).forEach((step, index) => {
     if (!anchorName(step?.anchor)) fail(`parada ${index + 1}: anchor debe ser [data-tour='nombre'] (minúsculas y guiones)`);

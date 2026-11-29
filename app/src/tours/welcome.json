@@ -12,6 +12,7 @@
     },
     {
       "anchor": "[data-tour='project-chat']",
+      "placement": "right",
       "title": "Cuéntale al agente",
       "body": "Escribe cómo es la subestación o sube tus documentos con el clip. Nosotros los leemos y armamos el diseño contigo."
     },

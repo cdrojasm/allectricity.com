@@ -1,3 +1,4 @@
+import { getProjectStage } from "./projectStage.js";
 // Checklist de activación del Inicio. Lógica pura, sin React, para poder probarla con `node --test`.
 
 export const EXAMPLE_KEY = "substation-40x30";
@@ -19,17 +20,10 @@ export function isExampleProject(project) {
   return String(project.name || "").startsWith(EXAMPLE_PREFIX);
 }
 
-// Etapa (0..5) de un proyecto a partir de campos que ya existen en la lista de proyectos.
-// REEMPLAZAR por `getProjectStage` de `projectStage.js` cuando exista; el resto del módulo no cambia.
+// Etapa (1..5) de un proyecto: usa la máquina de estados única de `projectStage.js`.
+const STAGE_PROGRESS = { sin_diseno: 1, con_diseno: 2, calculado: 3, no_cumple: 3, cumple_borrador: 4, publicado: 5 };
 export function projectProgress(project) {
-  const status = project?.design_status || {};
-  const state = status.state || "sin_diseno";
-  let done = 1; // el proyecto existe
-  if (state !== "sin_diseno") done = 2;
-  if (state === "cumple" || state === "no_cumple") done = 3;
-  if (state === "cumple") done = 4;
-  if (state === "cumple" && status.published) done = 5;
-  return done;
+  return STAGE_PROGRESS[getProjectStage(project)] ?? 1;
 }
 
 // Devuelve los pasos con su estado, el paso actual y el proyecto al que apunta el botón.

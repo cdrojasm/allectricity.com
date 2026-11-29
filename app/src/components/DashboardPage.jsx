@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { Activity, ArrowRight, Box, CalendarClock, Check, Layers, Sparkles } from "lucide-react";
 import { DesignStatusBadge } from "../shared.jsx";
 import { featureLabel } from "../labels.js";
+import { WelcomeChoice } from "./WelcomeChoice.jsx";
+import { readWelcomeSeen, shouldShowWelcomeChoice, writeWelcomeSeen } from "../agentAccess.js";
 import { computeActivationChecklist, isExampleProject, readHidden, shouldShowChecklist, writeHidden } from "../activationChecklist.js";
 
 
@@ -18,7 +20,7 @@ function dateKey(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-function DashboardPage({ token, user, lastVisit, onOpen, onShowProjects }) {
+function DashboardPage({ token, user, lastVisit, onOpen, onShowProjects, onShowPlans, agentAccess }) {
   const [projects, setProjects] = useState([]);
   const [tokensUsed, setTokensUsed] = useState(null);
   const [features, setFeatures] = useState([]);
@@ -28,6 +30,7 @@ function DashboardPage({ token, user, lastVisit, onOpen, onShowProjects }) {
   const [hiddenChecklist, setHiddenChecklist] = useState(() => readHidden(user.id));
   const [loaded, setLoaded] = useState(false);
   const [exampleBusy, setExampleBusy] = useState(false);
+  const [welcomeSeen, setWelcomeSeen] = useState(() => readWelcomeSeen(user.id));
 
   async function openExample() {
     setExampleBusy(true);
@@ -41,10 +44,20 @@ function DashboardPage({ token, user, lastVisit, onOpen, onShowProjects }) {
     finally { setExampleBusy(false); }
   }
 
+  // PR-65: a brand-new account without tokens sees, once, what is free and what needs a plan.
+  const showWelcome = loaded && shouldShowWelcomeChoice({ access: agentAccess, projects, seen: welcomeSeen });
+  function dismissWelcome() { writeWelcomeSeen(user.id); setWelcomeSeen(true); }
+  function chooseWelcome(choice) {
+    dismissWelcome();
+    if (choice === "example") openExample();
+    else if (choice === "manual") onShowProjects(true);
+    else onShowPlans?.();
+  }
+
   function hideChecklist() { writeHidden(user.id); setHiddenChecklist(true); }
 
   function runChecklistStep(checklist) {
-    if (checklist.current?.id === "create" || !checklist.target) onShowProjects();
+    if (checklist.current?.id === "create" || !checklist.target) onShowProjects(true);
     else onOpen(checklist.target);
   }
 
@@ -112,7 +125,8 @@ function DashboardPage({ token, user, lastVisit, onOpen, onShowProjects }) {
   const maxDailyTokens = Math.max(1, ...chartCalendar.map((day) => day.tokens));
   return <main className="dashboard-page">
     <header className="dashboard-heading"><div><div className="eyebrow">ALLECTRICITY WORKSPACE / INICIO</div><h1>Hola, {user.first_name || ""}</h1><p>Resumen de tus proyectos y actividad reciente.</p></div><button className="button primary" data-tour="home-projects" onClick={onShowProjects}><Layers size={15}/> Ver proyectos <ArrowRight size={14}/></button></header>
-    {loaded && shouldShowChecklist(checklist, hiddenChecklist) && <section className="dashboard-card activation-checklist" aria-label="Primeros pasos">
+    {showWelcome && <WelcomeChoice busy={exampleBusy} onChoose={chooseWelcome} onSkip={dismissWelcome}/>}
+    {loaded && !showWelcome && shouldShowChecklist(checklist, hiddenChecklist) && <section className="dashboard-card activation-checklist" aria-label="Primeros pasos">
       <div className="dashboard-section-heading"><div><Sparkles size={17}/><h2>Primeros pasos</h2></div><button className="text-button" onClick={hideChecklist}>Ocultar</button></div>
       <ol className="activation-steps">{checklist.steps.map((step) => <li key={step.id} className={step.done ? "done" : step.id === checklist.current?.id ? "current" : ""} aria-current={step.id === checklist.current?.id ? "step" : undefined}>
         <span className="activation-mark" aria-hidden="true">{step.done ? <Check size={13}/> : null}</span>
@@ -128,7 +142,7 @@ function DashboardPage({ token, user, lastVisit, onOpen, onShowProjects }) {
     </section>
     <div className="dashboard-content-grid">
       <section className="dashboard-card dashboard-projects"><div className="dashboard-section-heading"><div><Layers size={17}/><h2>Tus proyectos</h2></div><div>{!hasExample && loaded && <button className="text-button" onClick={openExample} disabled={exampleBusy}>{exampleBusy ? "Preparando ejemplo…" : "Ver un ejemplo"}</button>}<button className="text-button" onClick={onShowProjects}>Administrar <ArrowRight size={13}/></button></div></div>
-        {projects.length ? <div className="dashboard-project-list">{projects.map((project) => <button className="dashboard-project-row" key={project.id} onClick={() => onOpen(project)}><span className="dashboard-project-mark"><Box size={17}/></span><span className="dashboard-project-info"><strong>{project.name} <DesignStatusBadge status={project.design_status}/></strong><small>{[project.city, project.country].filter(Boolean).join(", ") || project.description || "Sin ubicación"}</small></span><span className="dashboard-project-date">{formatDate(project.updated_at)}<ArrowRight size={14}/></span></button>)}</div> : <div className="dashboard-empty"><Layers size={25}/><strong>Aún no tienes proyectos</strong><span>Crea un proyecto para empezar a trabajar.</span><button className="button" onClick={onShowProjects}>Crear proyecto</button><button className="button" onClick={openExample} disabled={exampleBusy}>{exampleBusy ? "Preparando ejemplo…" : "Ver un ejemplo"}</button></div>}
+        {projects.length ? <div className="dashboard-project-list">{projects.map((project) => <button className="dashboard-project-row" key={project.id} onClick={() => onOpen(project)}><span className="dashboard-project-mark"><Box size={17}/></span><span className="dashboard-project-info"><strong>{project.name} <DesignStatusBadge status={project.design_status}/></strong><small>{[project.city, project.country].filter(Boolean).join(", ") || project.description || "Sin ubicación"}</small></span><span className="dashboard-project-date">{formatDate(project.updated_at)}<ArrowRight size={14}/></span></button>)}</div> : <div className="dashboard-empty"><Layers size={25}/><strong>Aún no tienes proyectos</strong><span>Crea un proyecto para empezar a trabajar.</span><button className="button" onClick={() => onShowProjects(true)}>Crear proyecto</button><button className="button" onClick={openExample} disabled={exampleBusy}>{exampleBusy ? "Preparando ejemplo…" : "Ver un ejemplo"}</button></div>}
       </section>
       <section className="dashboard-card dashboard-activity"><div className="dashboard-section-heading"><div><Sparkles size={17}/><h2>Funciones usadas recientemente</h2></div></div>
         {visibleFeatures.length ? <ul className="dashboard-feature-list">{visibleFeatures.map((item, index) => <li key={`${item.usedAt}-${index}`}><span className="dashboard-feature-icon"><Activity size={15}/></span><span><strong>{featureLabel(item.feature)}</strong><small>{item.projectName || "Proyecto"} · {formatDate(item.usedAt, true)}</small></span></li>)}</ul> : <div className="dashboard-empty compact"><Sparkles size={23}/><strong>Sin actividad reciente</strong><span>Las funciones que abras aparecerán aquí.</span></div>}

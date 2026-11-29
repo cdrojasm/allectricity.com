@@ -53,8 +53,14 @@ function Balloon({ tour, index, anchor, onNext, onSkip }) {
       const height = box.current?.offsetHeight || 160;
       const below = rect.bottom + 12 + height <= window.innerHeight || rect.top - 12 - height < 0;
       const top = Math.max(12, Math.min(below ? rect.bottom + 12 : rect.top - 12 - height, window.innerHeight - height - 12));
-      const left = Math.max(12, Math.min(rect.left + rect.width / 2 - width / 2, window.innerWidth - width - 12));
-      setPlace({ top, left, width, ring: { top: rect.top - 4, left: rect.left - 4, width: rect.width + 8, height: rect.height + 8 } });
+      let left = Math.max(12, Math.min(rect.left + rect.width / 2 - width / 2, window.innerWidth - width - 12));
+      let topAt = top;
+      // placement "right": beside the control instead of over it (the chat composer has its example chips just above).
+      if (step.placement === "right" && rect.right + 12 + width <= window.innerWidth) {
+        left = rect.right + 12;
+        topAt = Math.max(12, Math.min(rect.bottom - height, window.innerHeight - height - 12));
+      }
+      setPlace({ top: topAt, left, width, ring: { top: rect.top - 4, left: rect.left - 4, width: rect.width + 8, height: rect.height + 8 } });
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
     measure();
@@ -153,12 +159,32 @@ export function TourProvider({ token, user, onNotice, children }) {
     setActive({ ...active, index: active.index + 1 });
   }, [active, finish]);
 
+  // Catch-up: when the user did what the stop asks by another route (e.g. created the project from the checklist), the
+  // current anchor is gone but a later stop's anchor is on screen: continue from there instead of waiting forever.
+  useEffect(() => {
+    if (!active || anchor) return undefined;
+    const jump = () => {
+      const later = active.tour.steps.findIndex((step, i) => i > active.index && document.querySelector(selectorFor(step)));
+      if (later > -1) setActive({ ...active, index: later });
+    };
+    // Wait for the page to settle (a few hundred ms without DOM changes) so the first stop that really exists wins,
+    // not whichever control happened to mount first.
+    let timer = null;
+    const settle = () => { clearTimeout(timer); timer = setTimeout(jump, 400); };
+    settle();
+    const observer = new MutationObserver(settle);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => { clearTimeout(timer); observer.disconnect(); };
+  }, [active, anchor]);
+
   // Using the highlighted control itself counts as having seen the stop.
   useEffect(() => {
     if (!anchor) return undefined;
     const onClick = () => next();
+    // Typing in the highlighted control (the chat composer) is also doing what the stop asks.
     anchor.addEventListener("click", onClick, { once: true });
-    return () => anchor.removeEventListener("click", onClick);
+    anchor.addEventListener("input", onClick, { once: true });
+    return () => { anchor.removeEventListener("click", onClick); anchor.removeEventListener("input", onClick); };
   }, [anchor, next]);
 
   const replayable = useMemo(() => TOURS.filter((tour) => kindOf(tour) === "onboarding"), []);
@@ -173,7 +199,9 @@ export function TourProvider({ token, user, onNotice, children }) {
     if (shown < 0) onNotice?.("El recorrido continuará cuando llegues a esa pantalla. Empieza desde Inicio.");
   }, [onNotice]);
 
-  const value = useMemo(() => ({ replayable, replay, active }), [replayable, replay, active]);
+  // "Qué hay de nuevo": release tours, newest first, listed in the help menu (they can be replayed like the welcome tour).
+  const releases = useMemo(() => TOURS.filter((tour) => kindOf(tour) === "release").sort((a, b) => String(b.since_release).localeCompare(String(a.since_release))), []);
+  const value = useMemo(() => ({ replayable, releases, replay, active }), [replayable, releases, replay, active]);
   return <TourContext.Provider value={value}>
     {children}
     {active && anchor && <Balloon key={`${active.tour.id}-${active.index}`} tour={active.tour} index={active.index} anchor={anchor}

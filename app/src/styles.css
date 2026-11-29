@@ -3333,3 +3333,20 @@ ul.profile-editor-warn { margin: 0; padding-left: 18px; }
 .tour-balloon p { margin:0; }
 .tour-balloon footer { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:4px; }
 @media (prefers-reduced-motion: no-preference) { .tour-ring { transition:top .15s, left .15s, width .15s, height .15s; } }
+
+.chat-suggested-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+
+/* PR-65: pantalla de tres caminos (cuenta nueva sin tokens) y muro contextual del chat */
+.welcome-choice { margin-bottom:16px; }
+.welcome-choice-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; margin-top:6px; }
+.welcome-choice-card { display:grid; gap:6px; align-content:start; padding:14px; border:1px solid #d6e4dd; border-radius:12px; background:#fff; }
+.welcome-choice-card.paid { background:#fbf8ef; border-color:#e6d9b3; }
+.welcome-choice-card strong { font-size:14px; color:#1f3d36; }
+.welcome-choice-card p { margin:0; font-size:12.5px; color:#5a6a63; }
+.welcome-choice-card .button { justify-self:start; margin-top:4px; }
+.welcome-choice-tag { font-size:11px; font-weight:600; letter-spacing:.03em; color:#2f7a5f; }
+.welcome-choice-card.paid .welcome-choice-tag { color:#8a5a12; }
+.agent-access-banner { display:grid; grid-template-columns:auto 1fr; gap:4px 10px; align-items:start; margin-bottom:8px; padding:10px 12px; border:1px solid #e6d9b3; border-radius:10px; background:#fbf8ef; color:#6b4a10; }
+.agent-access-banner strong { font-size:13px; }
+.agent-access-banner p { margin:2px 0 0; font-size:12px; }
+.agent-access-actions { grid-column:2; display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; }

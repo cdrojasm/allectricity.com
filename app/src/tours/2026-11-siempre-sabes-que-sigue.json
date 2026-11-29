@@ -1,0 +1,21 @@
+{
+  "id": "2026-11-siempre-sabes-que-sigue",
+  "version": 1,
+  "kind": "release",
+  "audience": "existing_user",
+  "since_release": "2026-11",
+  "title": "Siempre sabes qué sigue",
+  "summary": "Un botón «Siguiente» en cada proyecto y un resultado provisional para calcular sin esperar confirmaciones.",
+  "steps": [
+    {
+      "anchor": "[data-tour='next-action']",
+      "title": "Tu siguiente paso, a un clic",
+      "body": "Este botón cambia según el estado del proyecto: describir la subestación, calcular, hacer que cumpla o compartir el estudio."
+    },
+    {
+      "anchor": "[data-tour='results-tab']",
+      "title": "Calcula sin esperar",
+      "body": "Si el agente supuso algún dato, igual puedes calcular: el resultado sale como provisional y te dice qué confirmar."
+    }
+  ]
+}

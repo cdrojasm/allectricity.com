@@ -59,6 +59,16 @@ function App() {
   const [lastVisit, setLastVisit] = useState(null);
   const [tab, setTab] = useState("dashboard");
   const [activeProject, setActiveProject] = useState(null);
+  // PR-65: may this account use the agent? Decided by the backend (same rule as every LLM call); re-read when the user
+  // changes screen, so coming back from "Plan y facturación" after redeeming a code lifts the wall without a reload.
+  const [agentAccess, setAgentAccess] = useState(null);
+  useEffect(() => {
+    if (!token || !user) return undefined;
+    let live = true;
+    fetch("/api/v1/billing/subscription", { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : null)).then((data) => { if (live && data?.agent_access) setAgentAccess(data.agent_access); }).catch(() => {});
+    return () => { live = false; };
+  }, [token, user, tab]);
   useEffect(() => installAuthenticatedFetch(), []);
   useEffect(() => {
     const markExpired = () => setSessionExpired(true);
@@ -151,8 +161,9 @@ function App() {
     setActiveProject(project);
     setTab("workspace");
   }
-  function showProjects() {
-    window.history.pushState({}, "", "/projects");
+  // onClick handlers pass the event: only an explicit `true` opens the creation dialog (/projects?nuevo=1).
+  function showProjects(create) {
+    window.history.pushState({}, "", create === true ? "/projects?nuevo=1" : "/projects");
     setActiveProject(null);
     setTab("projects");
   }
@@ -209,7 +220,7 @@ function App() {
     const id = setTimeout(() => setNotice(""), 5000);
     return () => clearTimeout(id);
   }, [notice]);
-  if (authChecking) return <main className="login-page"><div className="login-loading">Loading your workspace…</div></main>;
+  if (authChecking) return <main className="login-page"><div className="login-loading">Cargando tu espacio de trabajo…</div></main>;
   if (resetPage) return <ResetPasswordPage />;
   if (publicStudy) return <PublicStudyPage slug={decodeURIComponent(publicStudy[1])} />;
   if (!token || !user) return <><Login onLogin={acceptToken} />{sessionExpired && <SessionExpiredDialog onExit={exitExpiredSession} onLogin={goToLogin} />}</>;
@@ -232,7 +243,7 @@ function App() {
           <AccountMenu user={user} onHome={showDashboard} onPlans={showPlans} onLogout={logout} />
         </div>
       </nav>
-      {tab === "users" && canManageUsers ? <UsersAdminPage token={token} onNotice={setNotice} /> : tab === "plans" ? <BillingPage token={token} user={user} onNotice={setNotice} /> : tab === "projects" ? <ProjectsPage token={token} onNotice={setNotice} onOpen={openProject} /> : tab === "catalog" ? <MaterialCatalogSuite token={token} userId={user.id} initialProjectId={catalogProjectId} onNotice={setNotice} /> : activeProject ? <ProjectChatWorkspace onOpenCatalog={showCatalog} project={activeProject} token={token} userId={user.id} onBack={showProjects} onNotice={setNotice} /> : <DashboardPage token={token} user={user} lastVisit={lastVisit} onOpen={openProject} onShowProjects={showProjects} />}
+      {tab === "users" && canManageUsers ? <UsersAdminPage token={token} onNotice={setNotice} /> : tab === "plans" ? <BillingPage token={token} user={user} onNotice={setNotice} /> : tab === "projects" ? <ProjectsPage token={token} onNotice={setNotice} onOpen={openProject} /> : tab === "catalog" ? <MaterialCatalogSuite token={token} userId={user.id} initialProjectId={catalogProjectId} onNotice={setNotice} /> : activeProject ? <ProjectChatWorkspace onOpenCatalog={showCatalog} agentAccess={agentAccess} onShowPlans={showPlans} project={activeProject} token={token} userId={user.id} onBack={showProjects} onNotice={setNotice} /> : <DashboardPage token={token} user={user} lastVisit={lastVisit} onOpen={openProject} onShowProjects={showProjects} onShowPlans={showPlans} agentAccess={agentAccess} />}
       {notice && (
         <div className="toast" role="status">
           <CircleHelp size={18} />
