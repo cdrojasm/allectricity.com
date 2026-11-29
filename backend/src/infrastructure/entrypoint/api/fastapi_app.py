@@ -18,6 +18,7 @@ from src.domain.identity import ServiceError
 from src.infrastructure.entrypoint.api.schemas import ProjectRequest
 from src.infrastructure.entrypoint.api.identity_routes import router
 from src.infrastructure.entrypoint.api.file_routes import router as file_router
+from src.infrastructure.entrypoint.api.device_routes import router as device_router
 from src.infrastructure.entrypoint.api.billing_routes import router as billing_router
 from src.infrastructure.entrypoint.api.subscription_routes import router as subscription_router
 from src.infrastructure.entrypoint.api.chat_routes import router as chat_router
@@ -84,6 +85,7 @@ def create_app(settings=None, services=None):
     app.add_middleware(RequestContextMiddleware)  # X-Request-ID, JSON access log, 403/429 audit
     app.include_router(router)
     app.include_router(file_router)
+    app.include_router(device_router)
     app.include_router(billing_router)
     app.include_router(subscription_router)
     app.include_router(chat_router)

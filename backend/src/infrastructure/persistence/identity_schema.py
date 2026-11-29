@@ -89,6 +89,8 @@ auth_sessions = Table(
     Column("created_at", BigInteger, nullable=False),
     Column("expires_at", BigInteger, nullable=False),
     Column("revoked_at", BigInteger),
+    # Fila de user_devices (sin FK: la tabla se declara en device_repository); None en sesiones M2M y antiguas.
+    Column("device_row_id", String(36), index=True),
 )
 refresh_tokens = Table(
     "refresh_tokens",

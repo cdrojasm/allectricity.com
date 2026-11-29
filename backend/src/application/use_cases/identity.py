@@ -132,7 +132,13 @@ class IdentityService:
         if not decision.allowed:
             raise RateLimited(decision, "Too many attempts; try again later")
 
-    def _session(self, db, user, refresh=True):
+    def _session(self, db, user, refresh=True, device=None):
+        linked = None
+        if refresh and user["kind"] == "human":
+            # Imported here: devices.py imports helpers from this module.
+            from src.application.use_cases import devices
+
+            linked = devices.attach(db, user, device)
         session = db.add(
             "auth_sessions",
             id=uid(),
@@ -145,9 +151,13 @@ class IdentityService:
                 else self.settings.access_seconds
             ),
             revoked_at=None,
+            device_row_id=linked["id"] if linked else None,
         )
         db.change("users", user["id"], last_login_at=now())
-        return self._pair(db, user, session, refresh)
+        result = self._pair(db, user, session, refresh)
+        if linked:
+            result["device"] = devices.device_summary(linked)
+        return result
 
     def _pair(self, db, user, session, refresh=True):
         response = {
@@ -172,7 +182,7 @@ class IdentityService:
             )
         return response
 
-    def login(self, email, password):
+    def login(self, email, password, device=None):
         """Lockout (per account, per IP) around `_login`; failures are audited outside its transaction."""
         from src.infrastructure.security.audit import current_context
 
@@ -180,7 +190,7 @@ class IdentityService:
         ip = current_context().get("ip") or "unknown"
         self.guard.check(email, ip)
         try:
-            result = self._login(email, password)
+            result = self._login(email, password, device=device)
         except ServiceError as exc:
             if exc.status == 401:
                 self._auth_failed("auth.login_failed", email, ip)
@@ -193,7 +203,7 @@ class IdentityService:
         for kind, detail in self.guard.failure(email, ip):
             self.sec_audit.record(kind, outcome="blocked", detail={**detail, "email_sha256": digest(email)[:16]})
 
-    def _login(self, email, password):
+    def _login(self, email, password, device=None):
         self.throttle("login_account", email.lower())
         with self.store.transaction(write=True) as db:
             user = db.one("users", email=email.lower())
@@ -209,7 +219,7 @@ class IdentityService:
             ):
                 raise ServiceError(401, "Invalid credentials")
             audit(db, user["id"], "auth.login", user["id"])
-            return self._session(db, user)
+            return self._session(db, user, device=device)
 
     def client_credentials(self, client_id, client_secret):
         self.throttle("client", client_id)
@@ -223,7 +233,7 @@ class IdentityService:
             audit(db, user["id"], "auth.client_credentials", user["id"])
             return self._session(db, user, refresh=False)
 
-    def google(self, token):
+    def google(self, token, device=None):
         identity = self.external.verify(token)
         with self.store.transaction(write=True) as db:
             user = db.one(
@@ -251,7 +261,7 @@ class IdentityService:
             if not user["active"] or user["kind"] != "human":
                 raise ServiceError(401, "Account unavailable")
             audit(db, user["id"], "auth.google", user["id"])
-            return self._session(db, user)
+            return self._session(db, user, device=device)
 
     def _link_google(self, db, user, identity):
         """Google proved the mailbox, so its identity is attached to the account with that email.
@@ -303,15 +313,15 @@ class IdentityService:
                 raise ServiceError(401, "Session revoked or expired")
             return principal_for(db, user, session["id"])
 
-    def refresh(self, token):
+    def refresh(self, token, device=None):
         try:
-            return self._refresh(token)
+            return self._refresh(token, device=device)
         except ServiceError as exc:
             if exc.status == 401:
                 self.sec_audit.record("auth.refresh_failed", outcome="fail", detail={"reason": exc.message})
             raise
 
-    def _refresh(self, token):
+    def _refresh(self, token, device=None):
         error = None
         result = None
         with self.store.transaction(write=True) as db:
@@ -342,6 +352,9 @@ class IdentityService:
                 db.change("auth_sessions", session["id"], expires_at=session["expires_at"])
                 result = self._pair(db, user, session)
                 audit(db, user["id"], "auth.refresh", session["id"])
+                from src.application.use_cases import devices
+
+                result["device"] = devices.device_summary(devices.touch_session_device(db, session, user, device))
         # Raise AFTER commit so reuse detection really revokes the family.
         if error:
             raise error

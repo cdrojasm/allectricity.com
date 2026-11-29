@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Request, Query, Response
 from src.application.use_cases.identity import public_user
+from src.application.use_cases.devices import client_context
 from src.application.use_cases.identity_admin import require_record
 from src.application.use_cases.budgets import check_budget_owner
 from src.domain.identity import PERMISSIONS, ServiceError
@@ -14,8 +15,8 @@ def services(request: Request):
 
 
 @router.post("/auth/login", tags=["auth"])
-def login(data: s.Login, svc=Depends(services)):
-    return svc.identity.login(str(data.email), data.password)
+def login(data: s.Login, request: Request, svc=Depends(services)):
+    return svc.identity.login(str(data.email), data.password, device=client_context(request))
 
 
 @router.get("/auth/config", tags=["auth"])
@@ -25,8 +26,8 @@ def auth_config(svc=Depends(services)):
 
 
 @router.post("/auth/google", tags=["auth"])
-def google(data: s.TokenInput, svc=Depends(services)):
-    return svc.identity.google(data.token)
+def google(data: s.TokenInput, request: Request, svc=Depends(services)):
+    return svc.identity.google(data.token, device=client_context(request))
 
 
 @router.post("/auth/token", tags=["auth"])
@@ -35,8 +36,8 @@ def token(data: s.ClientCredentials, svc=Depends(services)):
 
 
 @router.post("/auth/refresh", tags=["auth"])
-def refresh(data: s.RefreshInput, svc=Depends(services)):
-    return svc.identity.refresh(data.refresh_token)
+def refresh(data: s.RefreshInput, request: Request, svc=Depends(services)):
+    return svc.identity.refresh(data.refresh_token, device=client_context(request))
 
 
 @router.post("/auth/revoke", tags=["auth"], status_code=204)
