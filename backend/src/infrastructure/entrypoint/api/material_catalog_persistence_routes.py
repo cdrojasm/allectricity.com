@@ -22,6 +22,7 @@ router = APIRouter(
     prefix="/api/v1/projects/{project_id}/material-catalog",
     tags=["material-catalog"],
 )
+from src.infrastructure.security.input_limits import BoundedDict, ShortStr
 personal_router = APIRouter(prefix="/api/v1/material-catalog/personal", tags=["material-catalog"])
 
 
@@ -35,8 +36,8 @@ class StructuredOptionInput(BaseModel):
     target: str = Field(min_length=1, max_length=100)
     value: float
     unit: str = Field(min_length=1, max_length=20)
-    applicability_filters: dict[str, str | int | float | bool | list[str | int | float | bool]] = Field(default_factory=dict)
-    provenance: dict = Field(min_length=1)
+    applicability_filters: dict[str, str | int | float | bool | list[str | int | float | bool]] = Field(default_factory=dict, max_length=50)
+    provenance: BoundedDict = Field(min_length=1, max_length=50)
 
     @model_validator(mode="after")
     def validate_engineering_mapping(self):
@@ -133,7 +134,7 @@ class MaterialItemInput(BaseModel):
     service_details: ServiceDetailsInput | None = None
     contact_data: ContactDataInput | None = None
     availability: AvailabilityInput | None = None
-    field_provenance: dict = Field(default_factory=dict)
+    field_provenance: BoundedDict = Field(default_factory=dict, max_length=100)
     quantity: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=4)
     quantity_unit: str | None = Field(default=None, max_length=40)
     quantity_basis: str | None = Field(default=None, max_length=2000)
@@ -179,7 +180,7 @@ class MaterialItemPatch(BaseModel):
     service_details: ServiceDetailsInput | None = None
     contact_data: ContactDataInput | None = None
     availability: AvailabilityInput | None = None
-    field_provenance: dict | None = None
+    field_provenance: BoundedDict | None = None
     quantity: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=4)
     quantity_unit: str | None = Field(default=None, max_length=40)
     quantity_basis: str | None = Field(default=None, max_length=2000)

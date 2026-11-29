@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -38,7 +39,8 @@ def billing(tmp_path, monkeypatch):
     services.store.engine.dispose()
 
 
-def signed(mode, data_id, request_id="req-1", ts="1704908010"):
+def signed(mode, data_id, request_id="req-1", ts=None):
+    ts = str(int(time.time())) if ts is None else ts  # a stale ts is refused (webhook_replay window)
     manifest = f"id:{data_id.lower()};request-id:{request_id};ts:{ts};"
     v1 = hmac.new(SECRETS[mode].encode(), manifest.encode(), hashlib.sha256).hexdigest()
     return {"x-signature": f"ts={ts},v1={v1}", "x-request-id": request_id}
@@ -209,3 +211,30 @@ def test_worker_failures(billing, fake_http, monkeypatch):
     assert "no existe" in by_id[missing]["last_error"]
     assert by_id[transient]["attempts"] == 2 and "sin más reintentos" in by_id[transient]["last_error"]
     assert "MP_TEST_ACCESS_TOKEN" in by_id[no_token]["last_error"]
+
+
+def test_stale_or_future_timestamp_is_refused_even_with_a_valid_signature(billing):
+    client, store, queued = billing
+    old = str(int(time.time()) - 3600)
+    future = str(int(time.time()) + 3600)
+    assert notify(client, headers=signed("test", "123456", ts=old)).status_code == 401
+    assert notify(client, headers=signed("test", "123456", ts=future)).status_code == 401
+    assert rows(store) == [] and queued == []
+    # milliseconds, as Mercado Pago also sends them
+    assert notify(client, headers=signed("test", "123456", ts=str(int(time.time() * 1000)))).status_code == 200
+
+
+def test_replayed_notification_is_idempotent(billing):
+    client, store, queued = billing
+    headers = signed("test", "123456")
+    first = notify(client, headers=headers)
+    again = notify(client, headers=headers)
+    assert first.status_code == again.status_code == 200
+    assert first.json()["duplicate"] is False and again.json()["duplicate"] is True
+    assert len(rows(store)) == 1  # one stored event; a repeat never creates a second row
+
+
+def test_window_can_be_disabled(billing, monkeypatch):
+    client, _store, _queued = billing
+    monkeypatch.setenv("MP_WEBHOOK_TOLERANCE_S", "0")
+    assert notify(client, headers=signed("test", "123456", ts="1704908010")).status_code == 200

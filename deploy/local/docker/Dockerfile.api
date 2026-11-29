@@ -34,7 +34,7 @@ RUN useradd --create-home --uid 10001 spat
 USER spat
 EXPOSE 8000
 # SPAT_ROLE selects the process in single-image platforms (Railway); compose sets its own commands.
-CMD ["sh", "-c", "case \"${SPAT_ROLE:-api}\" in scheduler) exec celery -A src.infrastructure.entrypoint.worker.tasks:celery_app beat --loglevel=INFO --schedule=/tmp/spat-celerybeat ;; migrate) exec alembic -c alembic.ini upgrade head ;; *) if [ \"${RUN_MIGRATIONS:-false}\" = true ]; then alembic -c alembic.ini upgrade head || exit 1; fi; exec uvicorn src.infrastructure.entrypoint.api.main:app --host \"${BIND_HOST:-0.0.0.0}\" --port \"${PORT:-8000}\" ;; esac"]
+CMD ["sh", "-c", "case \"${SPAT_ROLE:-api}\" in scheduler) exec celery -A src.infrastructure.entrypoint.worker.tasks:celery_app beat --loglevel=INFO --schedule=/tmp/spat-celerybeat ;; migrate) exec alembic -c alembic.ini upgrade head ;; *) if [ \"${RUN_MIGRATIONS:-false}\" = true ]; then alembic -c alembic.ini upgrade head || exit 1; fi; exec uvicorn src.infrastructure.entrypoint.api.main:app --host \"${BIND_HOST:-0.0.0.0}\" --port \"${PORT:-8000}\" --no-proxy-headers ;; esac"]
 
 FROM runtime-deps AS test-deps
 COPY dependencies/requirements/tests.txt ./requirements.lock

@@ -21,6 +21,7 @@ from src.infrastructure.services.study_text import latest_completed as _latest_c
 from src.infrastructure.services.study_text import plain_codes as _plain_codes  # noqa: F401
 from src.infrastructure.services.bill_of_materials import bill_of_materials as _bill_of_materials
 
+from src.infrastructure.security.input_limits import BoundedDict, ShortStr
 router = APIRouter(prefix="/api/v1/projects/{project_id}/studies", tags=["studies"])
 public_router = APIRouter(prefix="/api/v1/public/studies", tags=["public-studies"])
 
@@ -46,7 +47,7 @@ class StudyRequest(BaseModel):
     access: str = Field(default="link", pattern="^(public|link|password)$")
     password: str | None = Field(default=None, min_length=8, max_length=128)
     expires_at: int | None = Field(default=None, gt=0)
-    config: dict | None = None
+    config: BoundedDict | None = None
 
 
 

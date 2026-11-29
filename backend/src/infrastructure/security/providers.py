@@ -1,3 +1,4 @@
+import hashlib
 import time
 from uuid import uuid4
 
@@ -12,12 +13,39 @@ from google.oauth2 import id_token
 from src.domain.identity import ServiceError
 
 
+def _kid_for(secret: str) -> str:
+    return "k" + hashlib.sha256(secret.encode()).hexdigest()[:8]
+
+
 class HS256Tokens:
+    """Access tokens signed with HS256 and a rotating key ring.
+
+    Keys: `settings.jwt_secrets` ("kid:secret", the first signs) and the legacy `settings.jwt_secret`
+    (signs only when the ring is empty, always verifies). Tokens carry a `kid` header; tokens without one
+    (issued before this change) are tried against every key, so rotation needs no forced logout.
+    Rotation: prepend the new key, deploy, keep the old one for `access_seconds`, then drop it.
+
+    Planned move to asymmetric signing (not enabled): add an `ALGORITHMS` entry for EdDSA/RS256 with a
+    private signing key per kid and a JWKS-style public verification set; verification already pins the
+    algorithm list and selects the key by `kid`, so only key loading and `jwt.encode` change.
+    """
+
+    ALGORITHM = "HS256"
+
     def __init__(self, settings):
         self.settings = settings
+        ring = []
+        for entry in getattr(settings, "jwt_secrets", ()) or ():
+            kid, _, secret = entry.partition(":")
+            ring.append((kid, secret))
+        legacy = (_kid_for(settings.jwt_secret), settings.jwt_secret)
+        self.signing_key = ring[0] if ring else legacy
+        self.keys = dict(ring)
+        self.keys.setdefault(legacy[0], legacy[1])
 
     def issue(self, subject: str, session_id: str, kind: str) -> str:
         now = int(time.time())
+        kid, secret = self.signing_key
         return jwt.encode(
             {
                 "sub": subject,
@@ -31,33 +59,53 @@ class HS256Tokens:
                 "iss": self.settings.issuer,
                 "aud": self.settings.audience,
             },
-            self.settings.jwt_secret,
-            algorithm="HS256",
+            secret,
+            algorithm=self.ALGORITHM,
+            headers={"kid": kid},
         )
+
+    def _candidates(self, token):
+        header = jwt.get_unverified_header(token)
+        if header.get("alg") != self.ALGORITHM:
+            raise ValueError()
+        kid = header.get("kid")
+        if kid is None:
+            return list(self.keys.values())
+        if not isinstance(kid, str) or kid not in self.keys:
+            raise ValueError()
+        return [self.keys[kid]]
 
     def verify(self, token: str) -> dict:
         try:
-            claims = jwt.decode(
-                token,
-                self.settings.jwt_secret,
-                algorithms=["HS256"],
-                issuer=self.settings.issuer,
-                audience=self.settings.audience,
-                options={
-                    "require": [
-                        "sub",
-                        "sid",
-                        "jti",
-                        "iat",
-                        "nbf",
-                        "exp",
-                        "iss",
-                        "aud",
-                        "token_use",
-                        "kind",
-                    ]
-                },
-            )
+            claims = None
+            for secret in self._candidates(token):
+                try:
+                    claims = jwt.decode(
+                        token,
+                        secret,
+                        algorithms=[self.ALGORITHM],
+                        issuer=self.settings.issuer,
+                        audience=self.settings.audience,
+                        options={
+                            "require": [
+                                "sub",
+                                "sid",
+                                "jti",
+                                "iat",
+                                "nbf",
+                                "exp",
+                                "iss",
+                                "aud",
+                                "token_use",
+                                "kind",
+                            ]
+                        },
+                    )
+                    break
+                except jwt.InvalidSignatureError:
+                    continue
+            if claims is None:
+                raise ValueError()
             if claims["token_use"] != "access" or claims["kind"] not in {
                 "human",
                 "m2m",

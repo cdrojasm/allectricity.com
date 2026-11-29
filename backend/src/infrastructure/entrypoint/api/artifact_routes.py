@@ -13,6 +13,7 @@ from src.domain.spat.grid_geometry import (MAX_CONDUCTORS, MAX_RODS, area_grid, 
                                            missing_for_calculation)
 from src.domain.spat.input_coherence import coherence_diagnostics
 from src.domain.spat.plan_revisions import compare_plan_revisions
+from src.infrastructure.security.input_limits import BoundedDict, ShortStr
 from src.infrastructure.entrypoint.api.schemas import (GroundingArtifactRequest, PotentialCalculationRequest,
                                                        SoilFileImportRequest, SoilMeasurementsRequest)
 from src.domain.spat import soil_materials
@@ -43,7 +44,7 @@ class BackgroundCalibrationRequest(BaseModel):
     scale_m_per_pixel: float = Field(gt=0, le=1000)
     offset_x_m: float = 0
     offset_y_m: float = 0
-    calibration_points: list[dict] = Field(default_factory=list, max_length=2)
+    calibration_points: list[BoundedDict] = Field(default_factory=list, max_length=2)
     calibration_distance_m: float | None = Field(default=None, gt=0)
     pixel_distance: float | None = Field(default=None, gt=0)
 
@@ -59,7 +60,7 @@ class PlanRevisionRequest(PlanVisionRequest):
 
 class GeometryCheckRequest(BaseModel):
     """A plan being edited, possibly invalid: it is checked, never stored."""
-    geometry: dict
+    geometry: BoundedDict
 
 
 class AreaGridRequest(GeometryCheckRequest):
@@ -67,7 +68,7 @@ class AreaGridRequest(GeometryCheckRequest):
                                    description="Intervenible areas the grid uses (labels or indexes)")
     spacing_x_m: float = Field(gt=0, le=1e4)
     spacing_y_m: float = Field(gt=0, le=1e4)
-    bounds: dict[str, float] | None = Field(default=None, description="x_min, x_max, y_min, y_max inside the areas")
+    bounds: dict[str, float] | None = Field(default=None, max_length=8, description="x_min, x_max, y_min, y_max inside the areas")
 
 
 def _plan_check(geometry: dict) -> dict:

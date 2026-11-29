@@ -13,6 +13,7 @@ from src.infrastructure.persistence.quotation_repository import QuotationReposit
 from src.infrastructure.security.middleware import require
 
 
+from src.infrastructure.security.input_limits import BoundedDict, ShortStr
 router = APIRouter(prefix="/api/v1/projects/{project_id}/quotations", tags=["quotations"])
 template_router = APIRouter(prefix="/api/v1/quotation-templates", tags=["quotations"])
 
@@ -66,7 +67,7 @@ class QuoteBlock(BaseModel):
     kind: Literal["text", "table", "description"]
     title: str = Field(default="", max_length=160)
     content: str = Field(default="", max_length=10000)
-    columns: list[str] = Field(default_factory=list, max_length=12)
+    columns: list[ShortStr] = Field(default_factory=list, max_length=12)
     rows: list[list[str]] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")
@@ -90,8 +91,8 @@ class QuotationInput(BaseModel):
     narrative_blocks: list[QuoteBlock] = Field(default_factory=list, max_length=80)
     global_transport: Decimal = Field(default=Decimal("0"), ge=0, max_digits=18, decimal_places=4)
     conditions: str = Field(default="", max_length=5000)
-    seller_contact: dict = Field(default_factory=dict)
-    show_fields: dict[str, bool] = Field(default_factory=dict)
+    seller_contact: BoundedDict = Field(default_factory=dict, max_length=30)
+    show_fields: dict[str, bool] = Field(default_factory=dict, max_length=50)
     source_artifact_id: str | None = Field(default=None, max_length=36)
     source_artifact_version: int | None = Field(default=None, ge=1)
 
@@ -216,7 +217,7 @@ def update_quotation(project_id: str, quotation_id: str, data: QuotationInput, r
 
 
 @router.post("/{quotation_id}/status")
-def transition_quotation(project_id: str, quotation_id: str, data: dict, request: Request,
+def transition_quotation(project_id: str, quotation_id: str, data: BoundedDict, request: Request,
                          actor=Depends(require("designs:write"))):
     status = data.get("status") if isinstance(data, dict) else None
     allowed = {"draft": {"sent"}, "sent": {"accepted", "rejected", "expired"}, "accepted": set(), "rejected": set(), "expired": set()}

@@ -26,6 +26,7 @@ from src.infrastructure.services.optimizer_material_options import approved_mate
 from src.infrastructure.security.middleware import require
 
 
+from src.infrastructure.security.input_limits import BoundedDict, ShortStr
 router = APIRouter(tags=["constraint-profiles"])
 
 
@@ -37,13 +38,13 @@ class ConstraintRuleInput(BaseModel):
     target: str | None = Field(default=None, min_length=1, max_length=240)
     criterion: str | None = Field(default=None, min_length=1, max_length=160)
     applicability: Literal["applicable", "not_applicable", "unknown"]
-    applicability_conditions: list[str] = Field(min_length=1, max_length=40)
+    applicability_conditions: list[ShortStr] = Field(min_length=1, max_length=40)
     verification_method: str = Field(min_length=1, max_length=500)
     expression: str | None = Field(default=None, max_length=2000)
     min: float | None = None
     max: float | None = None
     unit: str | None = Field(default=None, min_length=1, max_length=40)
-    source: dict[str, Any] = Field(min_length=1)
+    source: BoundedDict = Field(min_length=1, max_length=50)
 
     @model_validator(mode="after")
     def validate_range(self):
@@ -73,7 +74,7 @@ class ConstraintProfileDefinition(BaseModel):
     jurisdiction: str = Field(min_length=1, max_length=120)
     installation_type: str = Field(min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=4000)
-    required_mandatory_criteria: list[str]
+    required_mandatory_criteria: list[ShortStr] = Field(max_length=200)
     rules: list[ConstraintRuleInput] = Field(default_factory=list, max_length=500)
 
     @model_validator(mode="after")
@@ -121,9 +122,9 @@ class ProjectProfileSelection(BaseModel):
 class ConstraintContextRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    requested_variables: list[str] = Field(default_factory=list, max_length=200)
-    site_geometry: dict[str, Any] | None = None
-    applicability_facts: dict[str, Any] = Field(default_factory=dict)
+    requested_variables: list[ShortStr] = Field(default_factory=list, max_length=200)
+    site_geometry: BoundedDict | None = None
+    applicability_facts: BoundedDict = Field(default_factory=dict, max_length=100)
 
     @model_validator(mode="after")
     def unique_variables(self):

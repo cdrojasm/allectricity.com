@@ -3,7 +3,9 @@ from dataclasses import asdict
 from time import monotonic, time
 from urllib.error import URLError
 from urllib.parse import urlencode
-from urllib.request import Request as UrlRequest, urlopen
+from src.infrastructure.security.ssrf import safe_fetch
+from src.infrastructure.security.body_limit import BodySizeLimitMiddleware
+from src.infrastructure.security.request_context import RequestContextMiddleware
 from uuid import uuid4
 import json
 import os
@@ -78,6 +80,8 @@ def create_app(settings=None, services=None):
         openapi_url="/openapi.json" if docs_enabled else None,
     )
     app.add_middleware(AuthenticationMiddleware)
+    app.add_middleware(BodySizeLimitMiddleware)  # outermost: oversized bodies are refused before auth or parsing
+    app.add_middleware(RequestContextMiddleware)  # X-Request-ID, JSON access log, 403/429 audit
     app.include_router(router)
     app.include_router(file_router)
     app.include_router(billing_router)
@@ -105,6 +109,14 @@ def create_app(settings=None, services=None):
     )
     app.state.geocoder_cache = {}
 
+    def _geocoder_json(url):
+        # SSRF guard: https only, public addresses only, validated redirects, 12 s and 512 kB at most.
+        status, _headers, body = safe_fetch(
+            url, headers={"User-Agent": "AllectricityWorkspace/0.1 (location search)"}, timeout=12, max_bytes=512_000)
+        if status != 200:
+            raise OSError(f"geocoder answered {status}")
+        return json.loads(body)
+
     @app.get("/api/v1/locations/search", tags=["locations"])
     def search_locations(
         actor=Depends(require()), country: str | None = None, city: str | None = None
@@ -123,10 +135,8 @@ def create_app(settings=None, services=None):
         app.state.services.identity.throttle("location_search", "nominatim", limit=1, seconds=2)
         params = urlencode({"q": query, "format": "jsonv2", "addressdetails": 1, "limit": 5})
         url = f"{app.state.geocoder_search_url}?{params}"
-        request = UrlRequest(url, headers={"User-Agent": "AllectricityWorkspace/0.1 (location search)"})
         try:
-            with urlopen(request, timeout=12) as response:
-                matches = json.loads(response.read(512_000))
+            matches = _geocoder_json(url)
         except (OSError, URLError, ValueError) as exc:
             raise HTTPException(502, "The city search service is unavailable") from exc
         results = []
@@ -152,10 +162,8 @@ def create_app(settings=None, services=None):
         app.state.services.identity.throttle("location_search", "nominatim", limit=1, seconds=2)
         params = urlencode({"lat": latitude, "lon": longitude, "format": "jsonv2", "addressdetails": 1})
         reverse_url = app.state.geocoder_search_url.rsplit("/", 1)[0] + "/reverse"
-        request = UrlRequest(f"{reverse_url}?{params}", headers={"User-Agent": "AllectricityWorkspace/0.1 (location search)"})
         try:
-            with urlopen(request, timeout=12) as response:
-                match = json.loads(response.read(512_000))
+            match = _geocoder_json(f"{reverse_url}?{params}")
         except (OSError, URLError, ValueError) as exc:
             raise HTTPException(502, "The location lookup service is unavailable") from exc
         address = match.get("address", {})
@@ -217,6 +225,7 @@ def create_app(settings=None, services=None):
         headers = {"WWW-Authenticate": "Bearer"} if exc.status == 401 else {}
         if exc.status == 429:
             headers["Retry-After"] = "300"
+        headers.update(getattr(exc, "headers", {}))
         return JSONResponse(
             {"detail": exc.message}, status_code=exc.status, headers=headers
         )

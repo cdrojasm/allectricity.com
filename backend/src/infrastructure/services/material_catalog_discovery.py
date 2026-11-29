@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 
 from src.infrastructure.agents import llm_provider, uow
+from src.infrastructure.security.ssrf import UnsafeURL, safe_fetch, validate_outbound_url
 
 
 MAX_RESULTS = 10
@@ -75,40 +76,36 @@ class _TextExtractor(HTMLParser):
 def _public_http_url(url: str) -> bool:
     try:
         parsed = urllib.parse.urlsplit(url)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username:
-            return False
         if parsed.port and parsed.port not in {80, 443}:
             return False
-        addresses = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
-        return bool(addresses) and all(ipaddress.ip_address(item[4][0]).is_global for item in addresses)
+        validate_outbound_url(url, allowed_schemes=["http", "https"])
+        return True
     except (ValueError, OSError):
         return False
 
 
-class _SafeRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not _public_http_url(newurl):
-            raise DiscoveryProviderError("La fuente redirigió a una dirección no pública.")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+def _validate_page_url(target: str):
+    if not _public_http_url(target):
+        raise UnsafeURL("not a public http(s) URL")
+    return validate_outbound_url(target, allowed_schemes=["http", "https"])
 
 
 def _read_public_page(url: str) -> tuple[str, str, _TextExtractor | None]:
+    # Third-party pages come from search results: connect only to the validated public addresses and
+    # re-validate every redirect hop (safe_fetch), with a size cap.
     if not _public_http_url(url):
         return "", "", None
-    opener = urllib.request.build_opener(_SafeRedirect)
-    request = urllib.request.Request(url, headers={"User-Agent": "SPAT-material-discovery/1.0", "Accept": "text/html"})
     try:
-        with opener.open(request, timeout=TIMEOUT_SECONDS) as response:
-            content_type = response.headers.get_content_type()
-            if content_type not in {"text/html", "application/xhtml+xml"}:
-                return "", "", None
-            raw = response.read(MAX_PAGE_BYTES + 1)
-        if len(raw) > MAX_PAGE_BYTES:
-            raw = raw[:MAX_PAGE_BYTES]
+        status, headers, raw = safe_fetch(
+            url, headers={"User-Agent": "SPAT-material-discovery/1.0", "Accept": "text/html"},
+            timeout=TIMEOUT_SECONDS, max_bytes=MAX_PAGE_BYTES, truncate=True, validate=_validate_page_url)
+        content_type = {k.lower(): v for k, v in headers.items()}.get("content-type", "").split(";")[0].strip().lower()
+        if status != 200 or content_type not in {"text/html", "application/xhtml+xml"}:
+            return "", "", None
         parser = _TextExtractor()
         parser.feed(raw.decode("utf-8", errors="replace"))
         return parser.title[:300], re.sub(r"\s+", " ", " ".join(parser.parts))[:4000], parser
-    except (OSError, urllib.error.URLError, ValueError, DiscoveryProviderError):
+    except (OSError, ValueError):
         return "", "", None
 
 

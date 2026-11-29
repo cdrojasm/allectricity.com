@@ -693,3 +693,14 @@ def test_account_throttle_persists_and_reset_expiry(env):
         payload = json.loads(svc.identity.cipher.decrypt(outbox["payload"]))
     with pytest.raises(ServiceError):
         svc.identity.reset_password(payload["url"].split("#token=")[1], PASSWORD)
+
+
+def test_rate_limit_headers_and_real_retry_after_through_api(env, monkeypatch):
+    _, svc, client, _, tokens, _ = env
+    ok = client.get("/api/v1/auth/config")  # public route: limited per IP (the admin is exempt)
+    assert "X-RateLimit-Limit" in ok.headers and "X-RateLimit-Remaining" in ok.headers
+    for _ in range(3):
+        svc.identity.throttle("probe", "k", limit=3, seconds=120)  # fourth call is denied
+    with pytest.raises(ServiceError) as exc:
+        svc.identity.throttle("probe", "k", limit=3, seconds=120)
+    assert exc.value.status == 429 and 1 <= int(exc.value.headers["Retry-After"]) <= 120

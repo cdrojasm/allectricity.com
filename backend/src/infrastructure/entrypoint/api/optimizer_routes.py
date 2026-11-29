@@ -135,6 +135,8 @@ class ApplicabilityFacts(StrictModel):
             values = value if isinstance(value, list) else [value]
             if isinstance(value, (dict, list)) and not isinstance(value, list):
                 raise ValueError(f"applicability fact {key!r} must be a scalar or scalar list")
+            if len(values) > 50 or any(isinstance(item, str) and len(item) > 500 for item in values):
+                raise ValueError(f"applicability fact {key!r} is too large")
             if not values or any(item is None or isinstance(item, (dict, list))
                                  or not isinstance(item, (str, int, float, bool))
                                  for item in values):

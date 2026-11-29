@@ -5,6 +5,9 @@ from starlette.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from src.domain.identity import ServiceError
 from fastapi.routing import APIRoute
+from src.infrastructure.security.rate_limit import (
+    RateLimited, category_for, client_ip, headers_for, policy_for,
+)
 
 PUBLIC = {
     ("POST", "/api/v1/auth/login"),
@@ -36,11 +39,8 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
                     # The route validates the sender (MinIO token, Mercado Pago signature).
                     pass
                 elif (request.method, path) in PUBLIC or any(path.startswith(prefix) for prefix in PUBLIC_PREFIXES):
-                    # Do not trust arbitrary X-Forwarded-For from clients.
-                    peer = request.client.host if request.client else "unknown"
-                    await run_in_threadpool(
-                        identity.throttle, "public_auth_ip", peer, 60, 60
-                    )
+                    # Real client IP (trusted-proxy aware) when available; memory/Redis counter, no DB hit.
+                    policy_for(request.app).apply(request, "auth", None, client_ip(request))
                 else:
                     scheme, _, token = request.headers.get(
                         "authorization", ""
@@ -50,13 +50,24 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
                     request.state.principal = await run_in_threadpool(
                         identity.authenticate, token
                     )
+                    category = category_for(request.method, path)
+                    policy = policy_for(request.app)
+                    # Concurrency checks may query the database, so run the policy off the event loop.
+                    await run_in_threadpool(
+                        policy.apply, request, category, request.state.principal, client_ip(request)
+                    )
             response = await call_next(request)
         except ServiceError as exc:
             response = JSONResponse({"detail": exc.message}, status_code=exc.status)
             if exc.status == 401:
                 response.headers["WWW-Authenticate"] = "Bearer"
-            if exc.status == 429:
+            if isinstance(exc, RateLimited):
+                response.headers.update(exc.headers)
+            elif exc.status == 429:
                 response.headers["Retry-After"] = "300"
+        decision = getattr(request.state, "rate_limit_decision", None)
+        if decision is not None and "X-RateLimit-Limit" not in response.headers:
+            response.headers.update(headers_for(decision))
         if path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
