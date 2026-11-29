@@ -10,6 +10,8 @@ import { PublicStudyPage } from "./components/StudyPage.jsx";
 import { MaterialCatalogSuite } from "./components/MaterialCatalogSuite.jsx";
 import { UsersAdminPage } from "./components/UsersAdminPage.jsx";
 import { BillingPage } from "./components/BillingPage.jsx";
+import { TourProvider } from "./components/TourProvider.jsx";
+import { HelpMenu } from "./components/HelpMenu.jsx";
 import { EXPIRED_EVENT, installAuthenticatedFetch } from "./authFetch.js";
 import "./styles.css";
 
@@ -212,6 +214,7 @@ function App() {
   if (publicStudy) return <PublicStudyPage slug={decodeURIComponent(publicStudy[1])} />;
   if (!token || !user) return <><Login onLogin={acceptToken} />{sessionExpired && <SessionExpiredDialog onExit={exitExpiredSession} onLogin={goToLogin} />}</>;
   return (
+    <TourProvider token={token} user={user} onNotice={setNotice}>
     <div className="app-shell">
       <nav className="rail" aria-label="Main navigation">
         <a className="brand" href="/" aria-label="Allectricity home" onClick={(event) => { event.preventDefault(); showDashboard(); }}>
@@ -225,7 +228,7 @@ function App() {
           {canManageUsers && <IconButton title="Usuarios" aria-label="Usuarios" className={`rail-button ${tab === "users" ? "active" : ""}`} onClick={showUsers}><UserCog size={21} /></IconButton>}
         </div>
         <div className="rail-bottom">
-          <IconButton title="Documentación" aria-label="Abrir documentación" onClick={() => window.open("/ayuda", "_blank", "noopener,noreferrer")}><CircleHelp size={20} /></IconButton>
+          <HelpMenu />
           <AccountMenu user={user} onHome={showDashboard} onPlans={showPlans} onLogout={logout} />
         </div>
       </nav>
@@ -244,6 +247,7 @@ function App() {
       )}
       {sessionExpired && <SessionExpiredDialog onExit={exitExpiredSession} onLogin={goToLogin} />}
     </div>
+    </TourProvider>
   );
 }
 

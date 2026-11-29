@@ -1,0 +1,29 @@
+{
+  "id": "welcome",
+  "version": 1,
+  "kind": "onboarding",
+  "audience": "new_user",
+  "since_release": "2026-11",
+  "steps": [
+    {
+      "anchor": "[data-tour='home-projects']",
+      "title": "Empieza aquí",
+      "body": "Un proyecto es una puesta a tierra. Entra a Proyectos y crea el primero."
+    },
+    {
+      "anchor": "[data-tour='project-chat']",
+      "title": "Cuéntale al agente",
+      "body": "Escribe cómo es la subestación o sube tus documentos con el clip. Nosotros los leemos y armamos el diseño contigo."
+    },
+    {
+      "anchor": "[data-tour='results-tab']",
+      "title": "Aquí ves si cumple",
+      "body": "Cuando tengas una malla, la pestaña Resultado dice si cumple la norma y por qué."
+    },
+    {
+      "anchor": "[data-tour='improve-design']",
+      "title": "Si no cumple, hay caminos",
+      "body": "Este botón te muestra las formas de hacer que el diseño cumpla."
+    }
+  ]
+}

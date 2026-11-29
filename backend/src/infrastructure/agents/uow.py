@@ -64,8 +64,9 @@ class BudgetUnavailable(RuntimeError):
     def message(self) -> str:
         if self.block.get("budgets"):
             return (f"No tienes tokens suficientes: quedan {self.block.get('remaining', 0):,} y se necesitan al menos "
-                    f"{self.block.get('minimum', 0):,} para usar el asistente.").replace(",", ".")
-        return "Tu cuenta no tiene una bolsa de tokens activa para usar el asistente."
+                    f"{self.block.get('minimum', 0):,} para usar el asistente. Mejora tu plan o espera la recarga "
+                    "mensual en «Plan y facturación».").replace(",", ".")
+        return ("Para usar el asistente necesitas un plan activo o un código de licencia: ve a «Plan y facturación».")
 
 
 def version_variable(application: str) -> str:

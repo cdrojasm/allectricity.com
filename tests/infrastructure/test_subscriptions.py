@@ -381,6 +381,24 @@ def test_revoking_a_redeemed_license_ends_its_access(billing):
     assert revoked.value.status == 404
 
 
+def test_agent_access_follows_the_token_budget(billing, monkeypatch):
+    """The summary tells the UI whether the agent may be used (same rule as every LLM call), so it can show the paywall."""
+    services, admin, user, _ = billing
+    service = Subscriptions(services.store)
+    monkeypatch.setenv("AGENT_REQUIRE_BUDGET", "true")
+    blocked = service.summary(user["id"])["agent_access"]
+    assert blocked["allowed"] is False and blocked["reason"] == "budget_required"  # new account: no budget at all
+    [license_code] = service.create_licenses(admin["id"], "standard", months=1, count=1)
+    service.redeem(user["id"], license_code["code"])
+    assert service.summary(user["id"])["agent_access"] == {"allowed": True, "reason": None}
+
+
+def test_agent_access_is_open_when_the_budget_is_not_required(billing, monkeypatch):
+    services, _, user, _ = billing
+    monkeypatch.setenv("AGENT_REQUIRE_BUDGET", "false")
+    assert Subscriptions(services.store).summary(user["id"])["agent_access"] == {"allowed": True, "reason": None}
+
+
 def test_a_license_cannot_stack_on_an_active_plan(billing, mp):
     services, admin, user, _ = billing
     service, _ = activate(services, user, mp)

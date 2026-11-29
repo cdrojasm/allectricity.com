@@ -84,3 +84,52 @@ export const rateLabels = {
   "installation.connection": "Conexiones",
   "assumption.trench_width_m": "Ancho de zanja",
 };
+
+// --- One table of technical values in words (PR-64) -------------------------------------------------------
+// Internal bookkeeping paths of a change (fit metadata, provenance) that say nothing to the user.
+const hiddenChangePrefixes = ["soil_model.", "provenance", "metadata"];
+export const isHiddenChange = (path) => hiddenChangePrefixes.some((prefix) => String(path).startsWith(prefix));
+// Fields a change card shows: those with a plain label, not internal keys, and not lists that were empty and stay empty.
+export const visibleChanges = (changes = []) => changes.filter((change) =>
+  change?.path && !isHiddenChange(change.path) && !(Array.isArray(change.after) && !change.after.length && !change.before?.length));
+// Where the user was working («Funciones usadas recientemente»); an unknown id never shows raw.
+export const featureLabels = {
+  workspace: "Espacio de trabajo", "knowledge-graph": "Grafo de conocimiento", files: "Archivos del proyecto",
+  measurements: "Mediciones de resistividad", soil: "Modelo de suelo", safety: "Parámetros eléctricos",
+  plan: "Plano de puesta a tierra", artifact: "Diseño de puesta a tierra", materials: "Materiales y presupuesto",
+  results: "Resultados de seguridad", study: "Estudio público",
+};
+export const featureLabel = (key) => featureLabels[key] || "Sección del proyecto";
+
+// Optimizer errors that reach the screen with internal codes: a sentence with an action, the code kept as detail.
+const optimizerCodeMessages = {
+  normative_profile_not_selected: "Falta elegir un perfil normativo revisado. Elígelo en Restricciones de optimización.",
+  mandatory_safety_profile_not_selected: "El perfil elegido no define criterios obligatorios de contacto y paso. Elige otro perfil en Restricciones de optimización.",
+  jurisdiction_profile_mismatch: "La jurisdicción del perfil no coincide con el país del proyecto. Elige un perfil de ese país en Restricciones de optimización.",
+};
+const optimizerPatterns = [
+  [/Every optimized variable must have an applicable approved discrete domain/i, "Alguna variable a optimizar no tiene opciones aprobadas en el catálogo. Revisa el catálogo de materiales o quita esa variable."],
+  [/outside the resolved OP-05 candidate set/i, "Las cantidades usan opciones que el perfil normativo no admite. Revisa el catálogo y vuelve a intentar."],
+  [/No resolved catalog option uses the requested cost currency/i, "Ninguna opción del catálogo está en la moneda de los precios. Cambia la moneda o carga precios en esa moneda."],
+  [/rate card leaves cost lines unpriced/i, "Faltan precios unitarios. Complétalos en la tabla de precios o marca «No conozco los precios»."],
+  [/artifact geometry must define the site length and width/i, "El diseño no tiene largo y ancho del sitio. Defínelos en Parámetros y vuelve a intentar."],
+  [/supports version 1\.0 artifacts with one grid geometry/i, "El optimizador solo funciona con un diseño de una malla. Simplifica el diseño y vuelve a intentar."],
+  [/rod_length_m is not a supported base parameter/i, "El largo de varilla no se puede optimizar en este diseño."],
+  [/This alternative carries no geometry/i, "Esta alternativa no trae geometría para aplicar."],
+];
+const internalLooking = /OP-0\d|\b[a-z]+(?:_[a-z0-9]+)+\b/;
+
+/** `{ message, detail }`: Spanish sentence with an action, plus the technical text (null when there is none). */
+export function optimizerError(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return { message: "", detail: null };
+  const codes = Object.keys(optimizerCodeMessages).filter((code) => text.includes(code));
+  if (codes.length) return { message: codes.map((code) => optimizerCodeMessages[code]).join(" "), detail: text };
+  if (/^OP-05 context is blocked:/i.test(text)) {
+    return { message: "El contexto normativo todavía no permite optimizar. Revisa el perfil normativo en Restricciones de optimización.", detail: text };
+  }
+  const known = optimizerPatterns.find(([pattern]) => pattern.test(text));
+  if (known) return { message: known[1], detail: text };
+  if (internalLooking.test(text)) return { message: "No se pudo completar la optimización. Revisa las restricciones y vuelve a intentar; el detalle técnico está abajo.", detail: text };
+  return { message: text, detail: null };
+}

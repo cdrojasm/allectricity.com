@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Download, X } from "lucide-react";
 import { evaluateResult, formatNumber } from "../resultInterpretation.js";
 import { bomCsv, bomRows } from "../bom.js";
 import { download } from "../shared.jsx";
+import { splitCriticalInputs } from "../provenance.js";
 import { EmptyState } from "./EmptyState.jsx";
 import { IconAgent, IconCatalog, IconCheckCircle, IconFailCircle, IconImprove, IconInfo, IconMaterials, IconOptimizer, IconOptions, IconSuggestion, IconWarning } from "../icons.jsx";
 
@@ -70,7 +71,7 @@ export function ImproveDesign({ verdict, suggestions = [], onSuggestion, agent, 
   const [open, setOpen] = useState(false);
   const panelId = useId();
   return <div className="improve-design">
-    <button type="button" className={`button ${verdict === "no_cumple" ? "primary" : ""} improve-toggle`} aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((value) => !value)}>
+    <button type="button" data-tour="improve-design" className={`button ${verdict === "no_cumple" ? "primary" : ""} improve-toggle`} aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((value) => !value)}>
       <IconImprove size={15}/>{verdict === "no_cumple" ? "Cómo hacer que cumpla" : "Cómo mejorar el diseño"}{open ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
     </button>
     {open && <div className="improve-panel" id={panelId}>
@@ -238,15 +239,21 @@ const MISSING_TEXT = {
 export const CRITICAL_INPUTS = ["soil_layers", "fault.current_a", "fault.clearing_time_s", "fault.surface_resistivity_ohm_m", "fault.surface_thickness_m"];
 const pathValue = (snapshot, path) => path.split(".").reduce((value, key) => value?.[key], snapshot);
 
-// Same rule as the backend's unconfirmed_critical: a critical value the agent assumed blocks the calculation.
-export function unconfirmedInputs(artifact) {
-  const provenance = artifact?.origin?.provenance;
-  if (!provenance || !Object.keys(provenance).length) return [];
-  return CRITICAL_INPUTS.filter((path) => {
-    const value = pathValue(artifact.snapshot, path);
-    const kind = provenance[path]?.kind;
-    return value == null || (Array.isArray(value) && !value.length) || !kind || ["schema_default", "assumption"].includes(kind);
-  });
+// Same rule as the backend: a critical value that is absent blocks; one the agent assumed only makes the result provisional.
+export function criticalGaps(artifact) {
+  return splitCriticalInputs(artifact?.snapshot, artifact?.origin?.provenance, CRITICAL_INPUTS);
+}
+export function unconfirmedInputs(artifact) { return criticalGaps(artifact).assumed; }
+
+// «Confirma estos N supuestos»: shown with a provisional result; each assumption links to where it is confirmed.
+export function AssumptionsCard({ assumed = [], onNavigate, onOpenPlan }) {
+  if (!assumed.length) return null;
+  const go = (section) => (section === "plan" ? onOpenPlan?.() : onNavigate?.(section));
+  const describe = (path) => MISSING_TEXT[path] || [path, "", "safety"];
+  return <section className="missing-inputs assumptions-card" aria-label="Supuestos por confirmar" data-testid="assumptions-card">
+    <div className="missing-inputs-head"><IconWarning size={18}/><div><strong>Confirma {assumed.length === 1 ? "este supuesto" : `estos ${assumed.length} supuestos`}</strong><p>Resultado provisional: el agente supuso {assumed.length === 1 ? "este dato" : "estos datos"} y nadie {assumed.length === 1 ? "lo ha" : "los ha"} confirmado. Revísalos y guárdalos tú para confirmarlos.</p></div></div>
+    <ul>{assumed.map((path) => { const [label, , section] = describe(path); return <li key={path}><span className="missing-dot unconfirmed"/><div><strong>{label}</strong><small>Supuesto</small></div>{(onNavigate || onOpenPlan) && <button type="button" className="button" onClick={() => go(section)}>Ir a {INPUT_PLACES[section]} <ChevronRight size={13}/></button>}</li>; })}</ul>
+  </section>;
 }
 
 export function MissingInputs({ missing = [], unconfirmed = [], coherence = [], onNavigate, onOpenPlan }) {

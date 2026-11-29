@@ -884,7 +884,7 @@ def test_confirming_a_default_records_it_and_unblocks_the_calculation(chat):
     assert run_of(client, tokens, confirm["run_id"])["status"] == "waiting_calculation"
 
 
-def test_confirm_inputs_tool_after_a_blocked_calculation(chat):
+def test_confirm_inputs_tool_records_the_users_confirmation_of_assumed_inputs(chat):
     services, client, tokens, project, conversation, _, _ = chat
     first = send(client, tokens, conversation, "Malla 20 x 20 m retícula 5 m, suelo 100 ohm-m, 5 kA, 0,5 s")
     user = {"kind": "user", "ref": first["id"], "note": None}
@@ -896,7 +896,6 @@ def test_confirm_inputs_tool_after_a_blocked_calculation(chat):
             {"path": "fault.current_a", "value": 5000, "source": user},
             {"path": "fault.clearing_time_s", "value": 0.5, "source": user}]}),
         ("apply_changes", {"summary": "Diseño"}),
-        ("request_potential_calculation", {}),
         ("respond_to_user", {"text": "¿Confirmas 3000 Ω·m y 0,1 m?", "waits_for": "answer"}),
     ])
     yes = send(client, tokens, conversation, "Sí, confirmo")
@@ -908,6 +907,28 @@ def test_confirm_inputs_tool_after_a_blocked_calculation(chat):
     ], dispatched)
     assert len(tool_result(llm, 1)["confirmed"]) == 2
     assert tool_result(llm, 2)["queued"] and dispatched
+
+
+def test_assumed_critical_inputs_no_longer_block_the_agents_calculation_but_mark_it_provisional(chat):
+    services, client, tokens, project, conversation, _, _ = chat
+    first = send(client, tokens, conversation, "Malla 20 x 20 m retícula 5 m, suelo 100 ohm-m, 5 kA, 0,5 s")
+    user = {"kind": "user", "ref": first["id"], "note": None}
+    dispatched = []
+    llm = calc_step(services, first["run_id"], [
+        ("set_fields", {"reason": "Datos", "changes": [
+            {"path": "geometry.length_m", "value": 20, "source": user}, {"path": "geometry.width_m", "value": 20, "source": user},
+            {"path": "geometry.conductor_spacing_m", "value": 5, "source": user},
+            {"path": "soil_layers", "value": [{"resistivity_ohm_m": 100, "depth_m": None}], "source": user},
+            {"path": "fault.current_a", "value": 5000, "source": user},
+            {"path": "fault.clearing_time_s", "value": 0.5, "source": user}]}),
+        ("apply_changes", {"summary": "Diseño"}),
+        ("request_potential_calculation", {}),
+        ("respond_to_user", {"text": "Calculando.", "waits_for": "calculation"}),
+    ], dispatched)
+    queued = tool_result(llm, 3)
+    assert queued["queued"] is True and dispatched
+    assert queued["provisional"] is True
+    assert "fault.surface_resistivity_ohm_m" in queued["assumed_inputs"]
 
 
 def test_confirming_refuses_a_value_the_user_did_not_give(chat):
@@ -973,7 +994,8 @@ def test_agent_requires_a_budget_when_configured(chat, monkeypatch):
     llm = step(services, sent["run_id"], [])
     assert llm.requests == []
     answer = [m for m in messages(client, tokens, conversation) if m["source"] == "agent"][-1]["text"]
-    assert "no tiene una bolsa de tokens asignada" in answer
+    assert "plan activo o un código de licencia" in answer and "Plan y facturación" in answer
+    assert "administrador" not in answer  # a self-serve user has no administrator to ask
 
 
 def test_agent_with_budget_left_runs_and_debits_its_usage(chat):
@@ -1077,3 +1099,209 @@ def test_a_design_change_sent_as_text_is_asked_again(chat):
     ])
     assert "must be an object" in tool_result(llm, 2)["error"]
     assert artifacts(client, tokens, project)[0]["snapshot"]["geometry"]["length_m"] == 40
+
+
+def test_final_response_speaks_plain_spanish_without_raw_keys():
+    applied = {"version": 2, "summary": "Malla inicial", "changes": [
+        {"path": "conductor.material_id", "before": None, "after": "copper_hard_drawn"},
+        {"path": "conductor.joint_type", "before": None, "after": "bolted"},
+        {"path": "geometry.conductors", "before": [], "after": []},
+        {"path": "geometry.rods", "before": [], "after": []},
+        {"path": "soil_model.source", "before": None, "after": "materials"},
+        {"path": "geometry.width_m", "before": 30, "after": 31},
+    ]}
+    text = reconcile_final_response("Listo.", applied)
+    assert text == ("Se guardó la versión 2 del diseño: Malla inicial. Campos guardados: material del conductor: "
+                    "Cobre comercial duro, tipo de unión: Apernada, ancho: 31 m.")
+    for raw in ("copper_hard_drawn", "soil_model", "bolted", ": 0"):
+        assert raw not in text
+
+
+def test_final_response_without_visible_fields_omits_the_detail():
+    applied = {"version": 3, "summary": "", "changes": [{"path": "soil_model.source", "after": "materials"}]}
+    assert reconcile_final_response("Listo.", applied) == "Se guardó la versión 3 del diseño: Cambios al diseño."
+
+
+def test_backend_value_labels_match_the_frontend_table():
+    import json
+    import re
+    import subprocess
+    from pathlib import Path
+    from src.infrastructure.agents.design_agent import _VALUE_LABELS
+    labels = Path(__file__).resolve().parents[2] / "app/src/labels.js"
+    if not labels.exists():
+        pytest.skip("frontend sources are not mounted in the test container")
+    source = labels.read_text()
+    for path, table in _VALUE_LABELS.items():
+        block = source.split(f'"{path}": {{', 1)[1].split("\n  },", 1)[0]
+        assert dict(re.findall(r'(\w+): "([^"]+)"', block)) == table
+
+# --- Lever policy and closing of the autonomous loop (PR-62) ---------------------------------------
+
+def attempt(lever, before):
+    return {"lever": lever, "score_before": before}
+
+
+def test_lever_policy_starts_with_the_grid_and_stays_while_it_pays_off():
+    from src.infrastructure.agents.design_agent import choose_lever
+    assert choose_lever([], -141.6) == "grid"
+    # grid gained 20 points (-141.6 -> -121.6): keep refining it
+    assert choose_lever([attempt("grid", -141.6)], -121.6) == "grid"
+
+
+def test_lever_policy_switches_after_two_small_gains_in_a_row():
+    from src.infrastructure.agents.design_agent import choose_lever
+    history = [attempt("grid", -141.6), attempt("grid", -139.0)]  # +2.6 and then +1.0 (below 5)
+    assert choose_lever(history, -138.0) == "rods"
+    # rods pay off: stay on rods
+    history.append(attempt("rods", -138.0))
+    assert choose_lever(history, -110.0) == "rods"
+
+
+def test_lever_policy_switches_when_a_lever_does_not_improve_and_ends_when_all_saturate():
+    from src.infrastructure.agents.design_agent import choose_lever
+    assert choose_lever([attempt("grid", -50.0)], -50.0) == "rods"  # no change: saturated
+    history = [attempt("grid", -50.0), attempt("rods", -50.0), attempt("depth", -50.0)]
+    assert choose_lever(history, -50.0) is None
+    # the conductor section is only offered when the caller allows it (thermal criterion dominant)
+    assert choose_lever([], -1.0, ["conductor", "grid", "rods", "depth"]) == "conductor"
+
+
+def test_closing_report_lists_what_was_tried_what_not_and_the_actions():
+    from src.infrastructure.agents.design_agent import closing_text, design_closing_report
+    best = {"artifact_version": 3, "margin_percent": -141.6, "calculation_id": "c", "restored_from": 1}
+    history = [attempt("grid", -150.0), attempt("grid", -141.6)]
+    report = design_closing_report("iteration_limit", best, 9, 15, history, -141.6)
+    assert [t["lever"] for t in report["tried"]] == ["grid"] and report["tried"][0]["attempts"] == 2
+    assert [n["lever"] for n in report["not_tried"]] == ["rods", "depth", "surface_layer", "split_factor"]
+    assert report["best"] == {"artifact_version": 3, "margin_percent": -141.6, "restored_from": 1}
+    assert [(a["id"], a["label"]) for a in report["suggested_actions"]] == [
+        ("try_rods", "Probar con varillas"), ("try_depth", "Probar con más profundidad"),
+        ("open_parameters", "Ir a Parámetros"), ("optimize_matherra", "Optimizar con Matherra")]
+    text = closing_text(report)
+    assert "Probé la retícula (2 intentos)." in text and "No probé las varillas" in text
+    assert "Prueba agregar varillas" in text
+    # once rods were tried there is no "Probar con varillas"
+    again = design_closing_report("levers_exhausted", best, 9, 15, history + [attempt("rods", -141.6)], -141.6)
+    assert "try_rods" not in [a["id"] for a in again["suggested_actions"]]
+    assert design_closing_report("goal_met", best, 2, 15, history)["suggested_actions"] == []
+    missing = design_closing_report("not_evaluable", best, 0, 15, [])
+    assert [a["id"] for a in missing["suggested_actions"]] == ["open_parameters"]
+
+
+def test_loop_switches_lever_and_tells_the_designer(monkeypatch):
+    monkeypatch.setenv("DESIGN_MAX_ITERATIONS", "5")
+    runs = LoopRunsStub()
+    history = [attempt("grid", -141.6), attempt("grid", -140.0)]
+    run = {"id": "run-1", "mode": "autonomo", "usage": {"design_iterations": 2,
+                                                         "design_levers": {"history": history}}}
+    finished = {"calculation_id": "calc-2", "artifact_version": 3, "verdict": "no_cumple",
+                "standards": [{"standard": "IEEE 80", "touch": {"margin_percent": -139.0}}]}
+    best = {"calculation_id": "calc-2", "artifact_version": 3, "verdict": "no_cumple", "score": -139.0}
+    seen = {}
+
+    def designer(_client, _prompts, _workspace, task, _usage):
+        seen["task"] = task
+        return {"applied": False}
+
+    monkeypatch.setattr(design_agent_module, "run_grid_designer", designer)
+    workspace = SimpleNamespace(artifact_id=None, discard_draft=lambda: None)
+    GroundingDesignAgent(None)._automatic_iteration(
+        None, None, workspace, run, runs, finished, AgentMode.AUTONOMO, {}, best)
+    assert "Palanca de esta iteración: las varillas" in seen["task"]
+    saved = [fields["design_levers"] for _, fields in runs.usage if "design_levers" in fields][-1]
+    assert [h["lever"] for h in saved["history"]] == ["grid", "grid", "rods"]
+    assert any(e[3]["payload"].get("lever") == "rods" for e in runs.events if e[3].get("payload"))
+
+
+def test_loop_keeps_going_when_an_attempt_leaves_the_margin_unchanged(monkeypatch):
+    monkeypatch.setenv("DESIGN_MAX_ITERATIONS", "5")
+    runs = LoopRunsStub()
+    run = {"id": "run-1", "mode": "autonomo", "usage": {"design_iterations": 1,
+                                                         "design_levers": {"history": [attempt("grid", -50.0)]}}}
+    finished = {"calculation_id": "calc-new", "artifact_version": 3, "verdict": "no_cumple",
+                "standards": [{"standard": "IEEE 80", "touch": {"margin_percent": -50.0}}]}
+    best = {"calculation_id": "calc-old", "artifact_version": 2, "verdict": "no_cumple", "score": -50.0}
+    seen = {}
+    monkeypatch.setattr(design_agent_module, "run_grid_designer",
+                        lambda _c, _p, _w, task, _u: seen.setdefault("task", task) and {"applied": False})
+    workspace = SimpleNamespace(artifact_id=None, discard_draft=lambda: None)
+    GroundingDesignAgent(None)._automatic_iteration(
+        None, None, workspace, run, runs, finished, AgentMode.AUTONOMO, {}, best)
+    assert "las varillas" in seen["task"]  # grid saturated: it moved on instead of closing
+
+
+def test_loop_closing_exposes_structured_actions_in_the_outcome():
+    runs = LoopRunsStub()
+    run = {"id": "run-1", "mode": "autonomo", "usage": {"design_iterations": 15, "design_levers": {
+        "history": [attempt("grid", -150.0)]}}}
+    finished = {"calculation_id": "calc-current", "verdict": "no_cumple"}
+    best = {"calculation_id": "calc-current", "artifact_version": 2, "verdict": "no_cumple", "score": -141.6,
+            "margin_percent": -141.6}
+    outcome = GroundingDesignAgent(None)._automatic_iteration(
+        None, None, None, run, runs, finished, AgentMode.AUTONOMO, {}, best)
+    assert "Probé la retícula" in outcome.text and "margen mínimo -141,6 %" in outcome.text
+    assert outcome.payload["kind"] == "design_loop_closing"
+    assert {"id": "try_rods", "label": "Probar con varillas"} in outcome.payload["suggested_actions"]
+    assert runs.usage[-1][1]["design_loop_result"]["not_tried"][0]["lever"] == "rods"
+
+
+def retie_result(touch_margin):
+    """RETIE 2026 reports the standard as no_evaluable (transferred voltage pending) while touch fails."""
+    return {"schema_version": "1.0", "status": "ok", "grid_resistance_ohm": 1.0, "gpr_v": 1.0,
+            "injected_current_a": 1.0, "max_touch_v": {"value": 1.0}, "max_step_v": {"value": 1.0},
+            "safety": [{"standard": "RETIE 2026", "status": "no_evaluable", "reason": "pendiente", "criteria": [
+                {"criterion": "touch", "status": "no_cumple", "actual_v": 2400.0, "tolerable_v": 1000.0,
+                 "margin_rel": touch_margin},
+                {"criterion": "transferred", "status": "no_evaluable", "reason": "pendiente"}]}]}
+
+
+def test_a_failing_criterion_is_no_cumple_even_if_the_standard_is_not_fully_evaluable():
+    """Regression: the loop closed with «no permite confirmar cumplimiento» on a result that said No cumple."""
+    from src.infrastructure.agents.calculation_summary import summarize
+    row = {"id": "c1", "status": "completed", "artifact_version": 1, "parameters": {}, "result": retie_result(-1.416)}
+    summary = summarize(row)
+    assert summary["verdict"] == "no_cumple"
+    assert design_agent_module.calculation_score(summary) == -141.6
+    no_failure = retie_result(0.2)
+    no_failure["safety"][0]["criteria"][0].update(status="cumple")
+    assert summarize({**row, "result": no_failure})["verdict"] == "no_evaluable"
+
+
+# --- User-chosen lever and non-evaluable attempts (closing the autonomous loop) -------------------------------
+
+def test_requested_lever_reads_the_users_choice_from_the_message():
+    from src.application.use_cases.agent_runs import requested_lever
+    assert requested_lever("Optimiza el diseño hasta que cumpla la norma, cambiando solo las varillas; ...") == "rods"
+    assert requested_lever("... cambiando solo la profundidad; crea una versión nueva") == "depth"
+    assert requested_lever("Optimiza el diseño hasta que cumpla la norma; parte del último cálculo") is None
+
+
+def test_loop_starts_with_the_lever_the_user_chose(monkeypatch):
+    monkeypatch.setenv("DESIGN_MAX_ITERATIONS", "5")
+    runs = LoopRunsStub()
+    run = {"id": "run-1", "mode": "autonomo", "usage": {"design_iterations": 0, "preferred_lever": "rods"}}
+    finished = {"calculation_id": "calc-1", "artifact_version": 1, "verdict": "no_cumple",
+                "standards": [{"standard": "IEEE 80", "touch": {"margin_percent": -141.6}}]}
+    seen = {}
+    monkeypatch.setattr(design_agent_module, "run_grid_designer",
+                        lambda _c, _p, _w, task, _u: seen.setdefault("task", task) and {"applied": False})
+    workspace = SimpleNamespace(artifact_id=None, discard_draft=lambda: None)
+    GroundingDesignAgent(None)._automatic_iteration(
+        None, None, workspace, run, runs, finished, AgentMode.AUTONOMO, {}, None)
+    assert "Palanca de esta iteración: las varillas" in seen["task"]  # without the preference it would start with the grid
+    saved = [fields["design_levers"] for _, fields in runs.usage if "design_levers" in fields][-1]
+    assert saved["history"][0]["lever"] == "rods"
+
+
+def test_a_non_evaluable_attempt_after_an_evaluated_one_restores_the_best_instead_of_asking_for_data(monkeypatch):
+    runs = LoopRunsStub()
+    run = {"id": "run-1", "mode": "autonomo", "usage": {"design_iterations": 9}}
+    finished = {"calculation_id": "calc-fine-mesh", "artifact_version": 4, "verdict": "no_evaluable"}
+    best = {"calculation_id": "calc-best", "artifact_version": 2, "verdict": "no_cumple", "score": -141.6}
+    monkeypatch.setattr(design_agent_module, "run_grid_designer", lambda *_args: pytest.fail("must stop before proposing"))
+    outcome = GroundingDesignAgent(None)._automatic_iteration(
+        None, None, None, run, runs, finished, AgentMode.AUTONOMO, {}, best)
+    result = runs.usage[-1][1]["design_loop_result"]
+    assert result["reason"] == "no_improvement"      # not "not_evaluable": the best design was evaluable
+    assert "faltan datos" not in outcome.text.lower()

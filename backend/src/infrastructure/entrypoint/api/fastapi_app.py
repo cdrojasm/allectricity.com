@@ -21,6 +21,7 @@ from src.infrastructure.entrypoint.api.subscription_routes import router as subs
 from src.infrastructure.entrypoint.api.chat_routes import router as chat_router
 from src.infrastructure.entrypoint.api.agent_routes import router as agent_router
 from src.infrastructure.entrypoint.api.artifact_routes import catalog_router, router as artifact_router
+from src.infrastructure.entrypoint.api.example_routes import router as example_router
 from src.infrastructure.entrypoint.api.knowledge_graph_routes import (
     router as knowledge_graph_router,
 )
@@ -28,6 +29,7 @@ from src.infrastructure.entrypoint.api.system_routes import router as system_rou
 from src.infrastructure.entrypoint.api.study_routes import router as study_router, public_router as public_study_router
 from src.infrastructure.entrypoint.api.optimizer_routes import router as optimizer_router
 from src.infrastructure.entrypoint.api.job_routes import router as job_router
+from src.infrastructure.entrypoint.api.tour_routes import router as tour_router
 from src.infrastructure.entrypoint.api.material_catalog_routes import router as material_catalog_router
 from src.infrastructure.entrypoint.api.material_catalog_persistence_routes import (
     router as material_catalog_persistence_router,
@@ -85,6 +87,7 @@ def create_app(settings=None, services=None):
     app.include_router(chat_router)
     app.include_router(agent_router)
     app.include_router(artifact_router)
+    app.include_router(example_router)
     app.include_router(catalog_router)
     app.include_router(knowledge_graph_router)
     app.include_router(system_router)
@@ -98,6 +101,7 @@ def create_app(settings=None, services=None):
     app.include_router(constraint_profile_router)
     app.include_router(optimizer_router)
     app.include_router(job_router)
+    app.include_router(tour_router)
     app.state.geocoder_search_url = getattr(
         settings,
         "geocoder_search_url",

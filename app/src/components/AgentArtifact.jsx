@@ -4,10 +4,11 @@ import { SurfacePotentialMap } from "./GroundingCalculations.jsx";
 import TopologyPreview from "./TopologyPreview.jsx";
 import { criterionLabel, evaluateResult, formatNumber, verdictLabels } from "../resultInterpretation.js";
 import { ACTIVE_RUN, RUN_STATUS_LABELS, apiRequest, formatMoney, formatPercent, formatShare, minimumMargin, restoreAndRecalculate } from "../optimization.js";
-import { fieldLabels, fieldValueLabel } from "../labels.js";
+import { fieldLabels, fieldLabel, fieldValueLabel, visibleChanges } from "../labels.js";
 import { EmptyState } from "./EmptyState.jsx";
-import { CalculationOptionsDialog, ImproveDesign, Metric, MissingInputs, ModelWarnings, VerdictCallout, unconfirmedInputs } from "./ResultBlocks.jsx";
+import { AssumptionsCard, CalculationOptionsDialog, ImproveDesign, Metric, MissingInputs, ModelWarnings, VerdictCallout, criticalGaps, unconfirmedInputs } from "./ResultBlocks.jsx";
 import { Icon3D, IconOptimizer, IconOptions, IconOverview, IconPlan, IconResult } from "../icons.jsx";
+import { chipLabels, worstOrigin } from "../provenance.js";
 import TopologyOptimizerPanel from "./TopologyOptimizerPanel.jsx";
 
 // «1 por unidad» rates (Matherra without prices): the costs measure material, not money.
@@ -15,10 +16,9 @@ const costLabel = (amount, comparison) => (comparison?.relative_costs
   ? (Number.isFinite(amount) ? `${formatNumber(amount, 0)} u. relativas` : "—") : formatMoney(amount, comparison?.currency));
 
 const calculationFreshnessLabels = { al_dia: "Resultado al día", desactualizado: "Resultado desactualizado", calculando: "Cálculo en curso", sin_calculo: "Sin cálculo", error: "Cálculo con error" };
-const chipLabels = { claim: "Extraído", document: "Documento", user: "Confirmado", tool: "Calculado", assumption: "Supuesto", schema_default: "Predeterminado" };
 
 function ProvenanceChip({ provenance, path, onOpen }) {
-  const source = provenance?.[path] || Object.entries(provenance || {}).find(([key]) => key.startsWith(`${path}.`))?.[1];
+  const source = worstOrigin(provenance, path); // a row shows the worst origin of its fields
   if (!source?.kind) return null;
   const detail = [source.ref, source.note].filter(Boolean).join(" · ");
   const label = chipLabels[source.kind] || source.kind;
@@ -506,7 +506,7 @@ function ArtifactUpdateCard({ message, token, project, onView, onUndone }) {
   return <article className="artifact-update-card">
     <div className="artifact-update-head"><PencilRuler size={15}/><strong>{created ? "Se creó el diseño" : "Se editó el diseño"}</strong><span>{update.name} · versión {update.version}</span></div>
     <p>{update.summary}</p>
-    <div className="artifact-update-changes">{update.changes.slice(0, 8).map((change) => <div key={change.path}><span>{fieldLabels[change.path] || change.path}</span><small>{change.confirmed ? <><b>{formatValue(fieldValueLabel(change.path, change.after))}</b> · confirmado</> : <>{created ? "" : `${formatValue(fieldValueLabel(change.path, change.before))} → `}<b>{formatValue(fieldValueLabel(change.path, change.after))}</b></>}</small></div>)}{update.changes.length > 8 && <div><span>+{update.changes.length - 8} cambios más</span></div>}</div>
+    <div className="artifact-update-changes">{visibleChanges(update.changes).slice(0, 8).map((change) => <div key={change.path}><span>{fieldLabel(change.path)}</span><small>{change.confirmed ? <><b>{formatValue(fieldValueLabel(change.path, change.after))}</b> · confirmado</> : <>{created ? "" : `${formatValue(fieldValueLabel(change.path, change.before))} → `}<b>{formatValue(fieldValueLabel(change.path, change.after))}</b></>}</small></div>)}{visibleChanges(update.changes).length > 8 && <div><span>+{visibleChanges(update.changes).length - 8} cambios más</span></div>}</div>
     {!created && stale && <p className="artifact-update-warning">El resultado quedó desactualizado · recalcula para esta versión.</p>}
     {update.missing_for_calculation?.length > 0 && <p className="artifact-update-warning">Para el cálculo de seguridad faltan: {update.missing_for_calculation.map((path) => fieldLabels[path] || path).join(", ")}.</p>}
     <div className="artifact-update-actions">
@@ -694,7 +694,13 @@ function AgentResultsPanel({ project, conversation, token, refreshKey, onSuggest
   const { verdict, interpretation } = evaluateResult(result);
   const value = formatNumber;
   const running = recalculating || ["pending", "running"].includes(calculation?.status);
-  const gaps = blocked || { missing: readiness.missing, unconfirmed: unconfirmedInputs(artifact), coherence: readiness.coherence };
+  // Absent data blocks; data the agent only assumed lets the calculation run and marks the result provisional.
+  const { absent } = criticalGaps(artifact);
+  const gaps = blocked ? { missing: blocked.missing, unconfirmed: [], coherence: blocked.coherence }
+    : { missing: [...new Set([...readiness.missing, ...absent])], unconfirmed: [], coherence: readiness.coherence };
+  const assumedNow = unconfirmedInputs(artifact);
+  const provisional = calculation?.status === "completed" ? Boolean(calculation.provisional) : false;
+  const assumptionsCard = <AssumptionsCard assumed={provisional ? (calculation.assumed_inputs || []) : assumedNow} onNavigate={onNavigate} onOpenPlan={onOpenPlan}/>;
   const cannotCalculate = gaps.missing.length + gaps.unconfirmed.length + gaps.coherence.length > 0;
   const missingPanel = <MissingInputs {...gaps} onNavigate={onNavigate} onOpenPlan={onOpenPlan}/>;
   const freshnessLabel = freshness === "desactualizado" ? "El resultado es de una versión anterior del diseño. Recalcula para ver el de la versión actual." : freshness === "calculando" ? "Calculando la versión vigente…" : null;
@@ -708,7 +714,7 @@ function AgentResultsPanel({ project, conversation, token, refreshKey, onSuggest
   </>;
   const surface = result?.surface_potential;
   const reachNote = surface ? `La tensión de contacto se evalúa sobre la malla (${value(surface.grid_width_m)} × ${value(surface.grid_height_m)} m${Number(calculation.parameters?.touch_reach_m) > 0 ? `, hasta ${calculation.parameters.touch_reach_m} m fuera del perímetro` : ", dentro del perímetro"}); la de paso en todo el terreno, salvo dentro de construcciones.` : null;
-  return <aside className="panel artifact-side-panel agent-results-panel"><div className="panel-heading"><div><IconResult size={17}/><h2>Resultado del cálculo</h2></div><div className="artifact-results-heading-actions">{calculation && <span className="muted-label">Versión {calculation.artifact_version}</span>}<button type="button" className="button" disabled={!artifact} onClick={() => setShowOptions(true)} title="Opciones del cálculo"><IconOptions size={14}/> Opciones</button>{recalculateButton}</div></div>
+  return <aside className="panel artifact-side-panel agent-results-panel"><div className="panel-heading"><div><IconResult size={17}/><h2>Resultado del cálculo</h2></div><div className="artifact-results-heading-actions">{calculation && <span className="muted-label">Versión {calculation.artifact_version}{provisional ? " · Provisional" : ""}</span>}<button type="button" className="button" disabled={!artifact} onClick={() => setShowOptions(true)} title="Opciones del cálculo"><IconOptions size={14}/> Opciones</button>{recalculateButton}</div></div>
     {actionError && <p className="artifact-update-warning">{actionError}</p>}
     {showMatherra && artifact && <MatherraDialog project={project} token={token} artifact={artifact} onOpenPlan={onOpenMatherra && (() => { setShowMatherra(false); onOpenMatherra(); })} onClose={() => setShowMatherra(false)} onShowResults={() => { setShowMatherra(false); onCandidateApplied?.(); }}/>}
     {showOptions && <CalculationOptionsDialog config={solverConfig} layers={artifact?.snapshot?.soil_layers?.length} busy={running} onChange={setSolverConfig} onClose={() => setShowOptions(false)} onRecalculate={(config) => recalculate(config)}/>}
@@ -717,10 +723,12 @@ function AgentResultsPanel({ project, conversation, token, refreshKey, onSuggest
       : state === "error" ? <EmptyState art="calculate" title="No se pudieron cargar los resultados" description="Puede ser un problema de conexión. Vuelve a intentarlo en unos segundos." testId="results-empty"/>
       : !artifact ? <EmptyState art="mesh" title="Aún no hay un diseño para calcular" description="Pídele al agente una malla en el chat, por ejemplo «malla de 40 × 30 m con retícula de 5 m», o dibújala tú en el editor de plano." action={onOpenPlan && <button type="button" className="button primary" onClick={onOpenPlan}><IconPlan size={14}/> Dibujar plano</button>} testId="results-empty"/>
       : cannotCalculate ? <EmptyState art="missing" title="Faltan datos para calcular" description="Con estos datos el motor calcula las tensiones de contacto y paso y verifica la norma. Completa cada uno donde se indica." testId="results-empty">{missingPanel}</EmptyState>
-      : <EmptyState art="calculate" title="Este diseño todavía no se ha calculado" description="Ya tiene todo lo necesario. El cálculo tarda unos segundos y te dirá si las tensiones de contacto y paso cumplen la norma." action={<button type="button" className="button primary" disabled={running} onClick={() => recalculate()}><RefreshCw size={14}/> {running ? "Calculando…" : "Calcular ahora"}</button>} secondary={<button type="button" className="button" onClick={() => setShowOptions(true)}><IconOptions size={14}/> Opciones del cálculo</button>} testId="results-empty"/>)
+      : <EmptyState art="calculate" title="Este diseño todavía no se ha calculado" description="Ya tiene todo lo necesario. El cálculo tarda unos segundos y te dirá si las tensiones de contacto y paso cumplen la norma." action={<button type="button" className="button primary" disabled={running} onClick={() => recalculate()}><RefreshCw size={14}/> {running ? "Calculando…" : "Calcular ahora"}</button>} secondary={<button type="button" className="button" onClick={() => setShowOptions(true)}><IconOptions size={14}/> Opciones del cálculo</button>} testId="results-empty">{assumptionsCard}</EmptyState>)
       : calculation.status !== "completed" ? <div className="artifact-status"><strong>Cálculo {calculation.status === "pending" || calculation.status === "running" ? "en curso…" : calculation.status}</strong>{calculation.error && <span className="no-information">{calculation.error}</span>}</div>
       : <div className="results-body">
         {freshnessLabel && <div className="artifact-update-warning">{freshnessLabel} {recalculateButton}</div>}
+        {provisional && <div className="artifact-status agent-fails" data-testid="result-provisional"><strong>Resultado provisional</strong><span>Se calculó con datos supuestos que nadie ha confirmado. No lo presentes como final.</span></div>}
+        {assumptionsCard}
         <ModelWarnings warnings={result.model_warnings}/>
         <VerdictCallout result={result} footer={<ImproveDesign verdict={verdict} suggestions={verdict === "no_cumple" ? interpretation.actions : []} onSuggestion={onSuggestion} onOpenMatherra={() => setShowMatherra(true)}
           agent={{ available: Boolean(agentReady), disabled: optimizing || recalculating || Boolean(autonomousRun), onRun: optimizeUntilCompliant,

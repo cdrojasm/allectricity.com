@@ -45,6 +45,17 @@ class StepOutcome:
     text: str
     wait_for_user: bool = False
     calculation_id: str | None = None
+    payload: dict | None = None  # structured data stored with the posted message (e.g. loop closing)
+
+
+def requested_lever(text: str) -> str | None:
+    """Lever the user asked the autonomous loop to start with ("cambiando solo las varillas" -> rods), if any."""
+    lowered = (text or "").lower()
+    if re.search(r"solo (las )?varillas", lowered):
+        return "rods"
+    if re.search(r"solo (la )?profundidad", lowered):
+        return "depth"
+    return None
 
 
 class AgentRuns:
@@ -107,6 +118,7 @@ class AgentRuns:
             state["mode"] == AgentMode.AUTONOMO.value
             and re.search(r"optimiza el diseño hasta que cumpla", (message or {}).get("text", ""), re.IGNORECASE)
         )
+        preferred_lever = requested_lever((message or {}).get("text", "")) if optimize_request else None
         run = self.active_run(db, conversation["id"])
         if run is None:
             artifact_id = state["artifact_id"]
@@ -125,7 +137,7 @@ class AgentRuns:
                          artifact_id=artifact_id, base_version=None, mode=state["mode"],
                          status=RunStatus.QUEUED.value, plan=[], current_step=None,
                          draft_snapshot=None, pending_calculation_id=pending_calculation_id, pending_question=None,
-                         inbox=[], usage={"steps": 0}, error=None, created_by=actor_id,
+                         inbox=[], usage={"steps": 0, **({"preferred_lever": preferred_lever} if preferred_lever else {})}, error=None, created_by=actor_id,
                          created_at=now, updated_at=now, finished_at=None)
             db.change("chat_messages", message_id, run_id=run["id"])
             return run, True
@@ -209,7 +221,7 @@ class AgentRuns:
                 self.emit(db, run, EventType.RUN_RESUMED, "Retomé el trabajo", level=EventLevel.PROGRESS)
             return run
 
-    def complete(self, run_id: str, text: str) -> dict | None:
+    def complete(self, run_id: str, text: str, payload: dict | None = None) -> dict | None:
         """Post the final answer and close the run (or honour a pending cancellation)."""
         with self.store.transaction(write=True) as db:
             run = db.one("agent_runs", id=run_id)
@@ -217,7 +229,7 @@ class AgentRuns:
                 return None
             if run["status"] == RunStatus.CANCELLING:
                 return self._finish_cancelled(db, run)
-            message = self._post(db, run, "agent", text)
+            message = self._post(db, run, "agent", text, payload)
             self._set_messages(db, run, "completed", only={"pending", "processing"})
             run = self._change(db, run, status=transition(run["status"], RunStatus.COMPLETED).value,
                                pending_calculation_id=None, finished_at=self.now())
@@ -437,4 +449,4 @@ def run_step(store, run_id: str, agent=None, dispatch_calculation=None) -> None:
     elif outcome.wait_for_user:
         runs.await_user(run_id, outcome.text)
     else:
-        runs.complete(run_id, outcome.text)
+        runs.complete(run_id, outcome.text, outcome.payload)

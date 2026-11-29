@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ACTIVE_RUN, RUN_STATUS_LABELS, apiRequest } from "../optimization.js";
+import { optimizerError } from "../labels.js";
 import { HelpLabel, HelpTip } from "./HelpTip.jsx";
 import { NormativeProfileEditor } from "./NormativeProfileEditor.jsx";
 
@@ -25,12 +26,12 @@ const EMPTY_FORM = { injection: "", clearingTime: "", bodyWeight: "", surfaceRho
 const number = (value, digits = 1) => (typeof value === "number" ? value.toLocaleString("es-CO", { maximumFractionDigits: digits }) : "—");
 
 function readableError(error) {
-  const text = error?.message || "";
-  if (text.includes("normative_profile_not_selected")) return "Falta fijar al proyecto un perfil normativo revisado.";
-  if (text.includes("mandatory_safety_profile_not_selected")) return "El perfil elegido no define criterios obligatorios de contacto y paso.";
-  if (text.includes("jurisdiction_profile_mismatch")) return "La jurisdicción del perfil no coincide con el país del proyecto.";
-  if (text.startsWith("OP-05 context is blocked:")) return "El contexto normativo todavía no permite optimizar; revisa los perfiles del proyecto.";
-  return text;
+  return optimizerError(error?.message || "");
+}
+/** Spanish message with an action; the technical code stays in a collapsed detail. */
+function OptimizerErrorText({ value, ...props }) {
+  const { message, detail } = typeof value === "string" ? optimizerError(value) : value;
+  return <><p {...props}>{message}</p>{detail && <details className="optimizer-error-detail"><summary>Detalle técnico</summary><code>{detail}</code></details>}</>;
 }
 const isEmpty = (value) => value === "" || value == null || (Array.isArray(value) && !value.length);
 /** Fill only the fields the user has not typed; a value they typed is never overwritten. */
@@ -341,14 +342,14 @@ function TopologyOptimizerPanel({ projectId, token, artifact, canRun, onShowResu
     <label><HelpLabel text="Presupuesto de evaluaciones eléctricas" topic="matherra_budget"/><select value={budget} onChange={(e) => setBudget(e.target.value)}>{BUDGETS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
     <button className="button primary" type="submit" disabled={busy || active || Boolean(blocker)} aria-describedby={blocker ? "topology-start-blocker" : undefined}>{busy ? "Iniciando Matherra…" : "Iniciar búsqueda con Matherra"}</button>
     {blocker && !active && <small id="topology-start-blocker" className="topology-start-blocker">Para iniciar: {blocker}</small>}
-    {error && <p className="optimizer-context-error" role="alert">{error}</p>}
+    {error && <OptimizerErrorText value={error} className="optimizer-context-error" role="alert"/>}
 
     {run && <div className="optimizer-run-result" aria-live="polite">
       <strong>Matherra · {RUN_STATUS_LABELS[run.status] || run.status}</strong>
       {active && <><small>{progress?.verdicts ? `${progress.verdicts} de ${progress.budget || budget} evaluaciones eléctricas` : "Esperando al worker del optimizador…"}</small>
         <progress max={progress?.budget || Number(budget)} value={progress?.verdicts || 0}/>
         <button type="button" className="button" onClick={cancel}>Cancelar</button></>}
-      {run.error && <small className="optimizer-context-error">{run.error}</small>}
+      {run.error && <OptimizerErrorText value={run.error} className="optimizer-context-error"/>}
       {run.status === "completed" && <>
         <small>{alternatives ? `${alternatives} alternativa${alternatives === 1 ? "" : "s"} verificada${alternatives === 1 ? "" : "s"} en el nivel más fino.` : "Ninguna topología pasó la verificación más fina con este presupuesto."}</small>
         <button type="button" className="button primary" data-testid="matherra-show-results" onClick={() => onShowResults?.(run.id)}>{alternatives ? "Revisar alternativas en Resultado" : "Ver el detalle en Resultado"}</button>

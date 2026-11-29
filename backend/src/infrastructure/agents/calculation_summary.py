@@ -36,6 +36,8 @@ def summarize(calculation: dict) -> dict:
                                   "status": evaluation.get("status"), **criteria,
                                   "reason": evaluation.get("reason")})
                 statuses.add(evaluation.get("status"))
+                if any(item.get("status") == "no_cumple" for item in evaluation.get("criteria", [])):
+                    statuses.add("no_cumple")  # a failing criterion decides, even if the standard is incomplete
             scenarios[scenario_id] = {
                 "standards": standards,
                 "transfer_assessment": scenario.get("transfer_assessment"),
@@ -61,6 +63,11 @@ def summarize(calculation: dict) -> dict:
                           "reason": evaluation.get("reason"),
                           "gpr_below_tolerable_touch": evaluation.get("gpr_below_tolerable_touch")})
     statuses = {s["status"] for s in standards}
+    # A standard with a criterion still unassessed (RETIE 2026: transferred voltage) reports "no_evaluable"
+    # as a whole, but a criterion that already fails decides the verdict: it is "no cumple", not "no evaluable".
+    failing = any(item.get("status") == "no_cumple" for e in result.get("safety") or []
+                  for item in e.get("criteria", []))
+    statuses = statuses | {"no_cumple"} if failing else statuses
     thermal = result.get("conductor_thermal") or {}
     summary.update(
         verdict="no_cumple" if "no_cumple" in statuses or thermal.get("status") == "no_cumple"

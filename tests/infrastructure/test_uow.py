@@ -189,7 +189,7 @@ def test_budget_policy_blocks_before_calling_the_model(store, monkeypatch):
     monkeypatch.setenv("AGENT_REQUIRE_BUDGET", "true")
     with pytest.raises(uow.BudgetUnavailable) as missing:
         work.require_capacity()
-    assert "no tiene una bolsa" in missing.value.message
+    assert "plan activo o un código de licencia" in missing.value.message
     add_budget(store, 10_000, used=9_500)
     with pytest.raises(uow.BudgetUnavailable) as low:
         work.require_capacity()

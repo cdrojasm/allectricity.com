@@ -304,6 +304,15 @@ function ProjectsPage({ token, onNotice, onOpen }) {
   const pageCount = Math.max(1, Math.ceil(filteredProjects.length / projectPageSize));
   const pageProjects = filteredProjects.slice(projectPage * projectPageSize, (projectPage + 1) * projectPageSize);
   useEffect(() => { if (projectPage >= pageCount) setProjectPage(pageCount - 1); }, [projectPage, pageCount]);
+  // PR-59: `/projects?nuevo=1` abre el diálogo de creación directo (lo usa «Crear proyecto» del Inicio).
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("nuevo") !== "1") return;
+    params.delete("nuevo");
+    const query = params.toString();
+    window.history.replaceState({}, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
+    start();
+  }, []);
   function start(project = null) {
     setEditing(project?.id || null);
     setForm(project ? { ...empty, ...project, country: project.country || "", city: project.city || "", attachments: project.attachments || [] } : { ...empty });
@@ -336,8 +345,13 @@ function ProjectsPage({ token, onNotice, onOpen }) {
   async function save(event) {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      await request(editing ? `/api/v1/projects/${editing}` : "/api/v1/projects", { method: editing ? "PATCH" : "POST", body: JSON.stringify(form) });
+      const saved = await request(editing ? `/api/v1/projects/${editing}` : "/api/v1/projects", { method: editing ? "PATCH" : "POST", body: JSON.stringify(form) });
       setOpen(false); await refresh(); onNotice(editing ? "Proyecto actualizado." : "Proyecto creado.");
+      // PR-59: un proyecto nuevo se abre solo, con el foco en el chat.
+      if (!editing && saved?.id) {
+        try { sessionStorage.setItem("allectricity_focus_chat", saved.id); } catch { /* el foco es opcional */ }
+        onOpen(saved);
+      }
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   }

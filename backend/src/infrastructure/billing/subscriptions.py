@@ -140,7 +140,21 @@ class Subscriptions:
             recent = latest and (latest["status"] == "pending"
                                  or (latest["status"] == "failed" and at - latest["updated_at"] < DAY))
             checkout = latest if recent and (active is None or latest["created_at"] > active["created_at"]) else None
-            return {"subscription": self._view(db, active), "checkout": self._view(db, checkout)}
+            view = {"subscription": self._view(db, active), "checkout": self._view(db, checkout)}
+        return {**view, "agent_access": self.agent_access(user_id)}
+
+    def agent_access(self, user_id: str) -> dict:
+        """Whether the user may use the agent now (same rule as every LLM call: Budgets.llm_block).
+
+        reason: None when allowed; "budget_required" = no token budget at all (new account, AGENT_REQUIRE_BUDGET);
+        "budget_exhausted" = has a budget but less than the minimum step left."""
+        from src.application.use_cases.budgets import Budgets
+
+        block = Budgets(self.store).llm_block(user_id)
+        if block is None:
+            return {"allowed": True, "reason": None}
+        return {"allowed": False, "reason": block["reason"], "remaining": block.get("remaining", 0),
+                "minimum": block.get("minimum")}
 
     # Checkout ----------------------------------------------------------------------------------------
     def start_checkout(self, user_id: str, tier: str) -> dict:

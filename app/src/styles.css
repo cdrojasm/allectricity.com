@@ -3262,6 +3262,7 @@ input[type="checkbox"], input[type="radio"] { accent-color:#287f70; }
 .project-workspace-grid { height:clamp(560px, calc(100vh - 118px), 1200px); }
 .ground-plan-page { height:calc(100vh - 110px); margin-top:0; }
 @media(max-width:720px) { .project-header { flex-direction:column; align-items:flex-start; } }
+.project-next-action { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; flex-shrink:0; }
 .brand svg { width: 100%; height: 100%; }
 .login-legal { margin: 0; color: #7d8b85; font-size: 12px; }
 .login-legal a { color: #287f70; }
@@ -3304,3 +3305,31 @@ ul.profile-editor-warn { margin: 0; padding-left: 18px; }
 .unit-rates { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .unit-rates-note { flex-basis: 100%; color: #8a5a12; font-size: 10.5px; }
 .matherra-relative-note { margin: 6px 0; padding: 8px 10px; border-radius: 7px; background: #fdf4e3; color: #7a4f10; font-size: 11px; }
+.optimizer-error-detail { font-size: 12px; color: #5f6f68; }
+.optimizer-error-detail code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Activación del usuario nuevo: checklist del Inicio y chips de ejemplo del chat */
+.activation-checklist { margin-bottom:16px; }
+.activation-steps { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center; }
+.activation-steps li { display:flex; align-items:center; gap:8px; padding:6px 10px; border-radius:8px; color:#6b7c74; font-size:13px; }
+.activation-steps li.done { color:#2f7a5f; }
+.activation-steps li.done .activation-title { text-decoration:line-through; text-decoration-color:#a9cdbf; }
+.activation-steps li.current { color:#1f3f33; background:#eaf5f0; box-shadow:inset 0 0 0 1px #8dc4ae; font-weight:600; }
+.activation-mark { width:18px; height:18px; border-radius:50%; border:1.5px solid #b6c6be; display:inline-flex; align-items:center; justify-content:center; flex:none; }
+.activation-steps li.done .activation-mark { background:#2f7a5f; border-color:#2f7a5f; color:#fff; }
+.activation-steps li.current .activation-mark { border-color:#2f7a5f; }
+.dashboard-section-heading > div:last-child:not(:first-child) { display:flex; align-items:center; gap:10px; }
+.chat-example-chips { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; margin-top:12px; }
+.chat-example-chip { border:1px solid #c9d8d1; background:#fff; color:#2d4a3e; border-radius:999px; padding:6px 12px; font-size:12px; cursor:pointer; text-align:left; max-width:100%; }
+.chat-example-chip:hover, .chat-example-chip:focus-visible { background:#eaf5f0; border-color:#2f7a5f; }
+
+/* ── Guided tours (TourProvider): balloon anchored to a [data-tour] control ── */
+.tour-ring { position:fixed; z-index:310; border:2px solid #287f70; border-radius:9px; box-shadow:0 0 0 4px #287f7033; pointer-events:none; }
+.tour-balloon { position:fixed; z-index:311; display:grid; gap:6px; padding:12px 14px; border:1px solid #cfe3da; border-radius:11px; background:#fff; color:#33433d; box-shadow:0 18px 50px #10211d33; font-size:12px; line-height:1.45; }
+.tour-balloon:focus-visible { outline:2px solid #287f70; outline-offset:2px; }
+.tour-balloon header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.tour-balloon header small { color:#5f6d66; font-size:10.5px; letter-spacing:.04em; text-transform:uppercase; }
+.tour-balloon strong { font-size:13.5px; color:#1f3d36; }
+.tour-balloon p { margin:0; }
+.tour-balloon footer { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:4px; }
+@media (prefers-reduced-motion: no-preference) { .tour-ring { transition:top .15s, left .15s, width .15s, height .15s; } }

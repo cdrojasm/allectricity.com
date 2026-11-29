@@ -502,6 +502,7 @@ def list_potential_calculations(project_id: str, artifact_id: str, version: int,
         owned_project(db, project_id, actor)
         rows = db.many("calculos_potencial_tierras", project_id=project_id, artifact_id=artifact_id,
                        artifact_version=version, limit=1000)
+        rows = [potential_calculations.with_provisional(db, row) for row in rows]
     return sorted(rows, key=lambda row: row["created_at"], reverse=True)
 
 
@@ -511,6 +512,7 @@ def get_potential_calculation(project_id: str, artifact_id: str, calculation_id:
     with request.app.state.services.store.transaction() as db:
         owned_project(db, project_id, actor)
         row = db.one("calculos_potencial_tierras", id=calculation_id, project_id=project_id, artifact_id=artifact_id)
+        row = potential_calculations.with_provisional(db, row) if row else row
     if not row:
         raise HTTPException(404, "Calculation not found")
     return row

@@ -271,7 +271,7 @@ function ArtifactPanel({ fit = null, calculation = null, design = null }) {
           <Box size={17} />
           <h2>Diseño de puesta a tierra</h2>
         </div>
-        <span className="muted-label">{result ? "Calculado" : "Borrador"}</span>
+        <span className="muted-label">{["pending", "running"].includes(calculation?.status) ? "Calculando" : result ? (calculation.provisional ? "Provisional" : "Calculado") : "Borrador"}</span>
       </div>
       <div className="artifact-preview-empty">
         <Box size={25} />
@@ -755,6 +755,7 @@ function GroundingCalculations({
         { method: "POST", body: JSON.stringify(calculationParameters) },
       );
       setCalculation(queued);
+      onArtifactSaved?.(); // the header badge must see the queued calculation, not only the new version
     } catch (e) {
       setError(e.message);
       setBusy(false);
@@ -769,7 +770,7 @@ function GroundingCalculations({
           `${root}/${calculation.artifact_id || ""}/calculos-potencial/${calculation.id}`,
         );
         setCalculation(latest);
-        if (!["pending", "running"].includes(latest.status)) setBusy(false);
+        if (!["pending", "running"].includes(latest.status)) { setBusy(false); onArtifactSaved?.(); }
       } catch (e) {
         setError(e.message);
         setBusy(false);
@@ -777,6 +778,10 @@ function GroundingCalculations({
     }, 1500);
     return () => clearInterval(timer);
   }, [calculation?.id, calculation?.status]);
+  // Another refresh may deliver the finished row before the poll does; the button must not stay on «Calculando…».
+  useEffect(() => {
+    if (calculation && !["pending", "running"].includes(calculation.status)) setBusy(false);
+  }, [calculation?.status]);
   useEffect(() => {
     if (section !== "safety") return undefined;
     let live = true;
@@ -1737,7 +1742,7 @@ function GroundingCalculations({
             onClick={calculate}
           >
             <IconResult size={15} />
-            {busy ? "Calculando…" : "Calcular tensiones y sección térmica"}
+            {busy ? "Calculando…" : calculation?.result ? "Calcular de nuevo" : "Calcular tensiones y sección térmica"}
           </button>
           {calculation?.result && (
             <div className="calc-verdict">

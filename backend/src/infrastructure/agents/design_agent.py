@@ -130,6 +130,128 @@ def calculation_score(summary: dict) -> float:
     return min(margins) if margins else float("-inf")
 
 
+# Levers of the autonomous loop -------------------------------------------------------------------
+# The designer subagent can only edit `name`, `geometry.*` and `conductor.*` (DESIGNER_PATHS), so the surface
+# layer (`fault.*`) and the current split factor (a calculation parameter) are never changed by the loop: the
+# closing reports them as "not tried" and points the user to Parámetros.
+LEVER_ORDER = ("grid", "rods", "depth", "conductor")
+LEVER_MIN_GAIN = 5.0  # margin points: below this an attempt counts as a stall
+LEVER_LABELS = {"grid": "la retícula", "rods": "las varillas", "depth": "la profundidad de enterramiento",
+                "conductor": "la sección del conductor"}
+LEVER_TASKS = {
+    "grid": "Palanca de esta iteración: la retícula. Cambia SOLO la separación entre conductores (más densa) "
+            "conservando el contorno y las restricciones; no toques varillas ni profundidad.",
+    "rods": "Palanca de esta iteración: las varillas. Agrega varillas (por ejemplo patrón perimeter_nodes o "
+            "corners) o aumenta su largo (geometry.rod_length_m); no cambies la retícula ni la profundidad.",
+    "depth": "Palanca de esta iteración: la profundidad. Cambia SOLO geometry.burial_depth_m a un valor mayor "
+             "y razonable; no cambies la retícula ni las varillas.",
+    "conductor": "Palanca de esta iteración: la sección del conductor. Aumenta SOLO la sección del conductor "
+                 "(conductor.*) que incumple el criterio térmico; no cambies la geometría.",
+}
+# Things the loop never edits; reported as "not tried" so the person knows where to look next.
+LOOP_UNTOUCHED = {"surface_layer": "la capa superficial", "split_factor": "el factor de división de corriente"}
+
+
+def lever_gains(history: list[dict], current_score: float | None) -> list[tuple[str, float]]:
+    """Margin gain of each attempt: the score after it (the next attempt's `score_before`) minus before."""
+    gains = []
+    for index, entry in enumerate(history):
+        after = history[index + 1].get("score_before") if index + 1 < len(history) else current_score
+        before = entry.get("score_before")
+        gains.append((entry["lever"], 0.0 if before is None or after is None else after - before))
+    return gains
+
+
+def saturated_levers(history: list[dict], current_score: float | None) -> set[str]:
+    """A lever is saturated when its last attempt did not improve, or its last two gained less than the minimum."""
+    per_lever: dict[str, list[float]] = {}
+    for lever, gain in lever_gains(history, current_score):
+        per_lever.setdefault(lever, []).append(gain)
+    return {lever for lever, gains in per_lever.items()
+            if gains[-1] <= 0 or (len(gains) >= 2 and gains[-1] < LEVER_MIN_GAIN and gains[-2] < LEVER_MIN_GAIN)}
+
+
+def choose_lever(history: list[dict], current_score: float | None, available: tuple | list = ("grid", "rods", "depth")):
+    """Next lever of the loop: keep the current one while it pays off; switch when two attempts in a row
+    gained under ~5 points or the lever saturated; None when every available lever is saturated."""
+    available = [lever for lever in available if lever in LEVER_ORDER]  # caller's priority order
+    if not history:
+        return available[0] if available else None
+    saturated = saturated_levers(history, current_score)
+    open_levers = [lever for lever in available if lever not in saturated]
+    if not open_levers:
+        return None
+    last = history[-1]["lever"]
+    if last in open_levers:
+        return last
+    start = LEVER_ORDER.index(last) if last in LEVER_ORDER else -1
+    ordered = LEVER_ORDER[start + 1:] + LEVER_ORDER[:start + 1]
+    return next(lever for lever in ordered if lever in open_levers)
+
+
+def design_closing_report(reason: str, candidate: dict | None, used: int, limit: int,
+                          history: list[dict] | None, current_score: float | None = None) -> dict:
+    """Structured closing of the autonomous loop (the chat text is written from it).
+
+    Stored as the `payload` of the final chat message, backwards compatible (existing messages have none):
+      payload = {"kind": "design_loop_closing", "design_loop_closing": <this dict>,
+                 "suggested_actions": [{"id": str, "label": str}, ...]}
+    this dict: reason, iterations_used, max_iterations, best {artifact_version, margin_percent,
+    restored_from}, tried [{lever, label, attempts, best_gain}], not_tried [{lever, label}],
+    recommendation (Spanish text), suggested_actions (same list as the payload's).
+    Action ids: try_rods, try_depth (re-run the loop with that lever), open_parameters (go to Parámetros),
+    optimize_matherra (open the Matherra topology optimizer). The UI maps id -> behaviour; labels are Spanish.
+    """
+    history = history or []
+    attempts: dict[str, list[float]] = {}
+    for lever, gain in lever_gains(history, current_score):
+        attempts.setdefault(lever, []).append(gain)
+    tried = [{"lever": lever, "label": LEVER_LABELS[lever], "attempts": len(gains),
+              "best_gain": round(max(gains), 1)} for lever, gains in attempts.items()]
+    not_tried = [{"lever": lever, "label": LEVER_LABELS[lever]} for lever in LEVER_ORDER[:3] if lever not in attempts]
+    not_tried += [{"lever": lever, "label": label} for lever, label in LOOP_UNTOUCHED.items()]
+    actions = []
+    if reason == "not_evaluable":
+        recommendation = "Completa en Parámetros los datos que faltan para poder evaluar todos los criterios."
+        actions = [{"id": "open_parameters", "label": "Ir a Parámetros"}]
+    elif reason != "goal_met":
+        if "rods" not in attempts:
+            actions.append({"id": "try_rods", "label": "Probar con varillas"})
+        if "depth" not in attempts:
+            actions.append({"id": "try_depth", "label": "Probar con más profundidad"})
+        actions += [{"id": "open_parameters", "label": "Ir a Parámetros"},
+                    {"id": "optimize_matherra", "label": "Optimizar con Matherra"}]
+        recommendation = ("Revisa la capa superficial y el factor de división de corriente en Parámetros, "
+                          "o deja que Matherra optimice la topología de la malla.")
+        if "rods" not in attempts:
+            recommendation = "Prueba agregar varillas. " + recommendation
+    else:
+        recommendation = ""
+    best = None
+    if candidate:
+        best = {"artifact_version": candidate.get("artifact_version"),
+                "margin_percent": candidate.get("margin_percent"), "restored_from": candidate.get("restored_from")}
+    return {"reason": reason, "iterations_used": used, "max_iterations": limit, "best": best, "tried": tried,
+            "not_tried": [] if reason == "goal_met" else not_tried, "recommendation": recommendation,
+            "suggested_actions": actions}
+
+
+def closing_text(report: dict) -> str:
+    """Spanish paragraph for the chat built from `design_closing_report`: what was tried, what not, what next."""
+    if report["reason"] == "goal_met":
+        return ""
+    parts = []
+    if report["tried"]:
+        parts.append("Probé " + ", ".join(
+            f"{item['label']} ({item['attempts']} {'intento' if item['attempts'] == 1 else 'intentos'})"
+            for item in report["tried"]) + ".")
+    if report["not_tried"]:
+        parts.append("No probé " + ", ".join(item["label"] for item in report["not_tried"]) + ".")
+    if report["recommendation"]:
+        parts.append(report["recommendation"])
+    return " ".join(parts)
+
+
 def _design_margins(summary: dict) -> list[dict]:
     """Collect criterion margins from both legacy and scenario-based calculation summaries."""
     entries = []
@@ -200,10 +322,38 @@ def _number(value) -> str:
     return f"{rounded:,.6f}".rstrip("0").replace(",", "\x00").replace(".", ",").replace("\x00", ".")
 
 
-def _saved_field_text(path: str, value) -> str:
-    """A saved field in words for the chat: a label and a rounded value, never the raw JSON of a list."""
+# Technical values in words; mirrors fieldValueLabels in app/src/labels.js (tests keep both in step).
+_VALUE_LABELS = {
+    "conductor.material_id": {
+        "copper_annealed": "Cobre recocido", "copper_hard_drawn": "Cobre comercial duro",
+        "copper_clad_40": "Acero revestido de cobre, 40 %", "copper_clad_30": "Acero revestido de cobre, 30 %",
+        "copper_clad_rod_17": "Varilla de acero revestida de cobre, 17 %",
+        "copper_clad_rod_20": "Varilla de acero revestida de cobre, 20 %",
+        "aluminum_clad_steel": "Acero revestido de aluminio", "steel_1020": "Acero 1020",
+        "stainless_clad_rod": "Varilla revestida de acero inoxidable",
+        "zinc_coated_steel_rod": "Varilla de acero galvanizado", "stainless_304": "Acero inoxidable 304",
+        "copper": "Cobre", "aluminium": "Aluminio", "aluminum": "Aluminio", "steel": "Acero",
+    },
+    "conductor.joint_type": {
+        "bolted": "Apernada", "brazed": "Brasada o a presión", "welded": "Soldada o exotérmica",
+        "other": "Otra", "mechanical": "Mecánica", "exothermic": "Exotérmica",
+    },
+}
+# Internal bookkeeping paths (fit metadata, provenance) that say nothing to the user.
+_HIDDEN_FIELD_PREFIXES = ("soil_model.", "provenance", "metadata")
+
+
+def _is_hidden_field(path: str) -> bool:
+    return str(path).startswith(_HIDDEN_FIELD_PREFIXES)
+
+
+def _saved_field_text(path: str, value, before=None) -> str | None:
+    """A saved field in words for the chat: a label and a rounded value, never the raw JSON of a list.
+    None when the field says nothing to the user (internal path, or a list that was empty and stays empty)."""
+    if _is_hidden_field(path):
+        return None
     if path in _LIST_LABELS and isinstance(value, list):
-        return f"{_LIST_LABELS[path]}: {len(value)}"
+        return f"{_LIST_LABELS[path]}: {len(value)}" if value or before else None
     if path == "soil_layers" and isinstance(value, list):
         resistivities = [layer.get("resistivity_ohm_m") for layer in value
                          if isinstance(layer, dict) and isinstance(layer.get("resistivity_ohm_m"), (int, float))]
@@ -212,13 +362,15 @@ def _saved_field_text(path: str, value) -> str:
         return f"capas de suelo: {len(value)}"
     if path == "soil_measurements" and isinstance(value, dict):
         return f"mediciones de resistividad: {len(value.get('measurements') or [])}"
-    label, unit = _FIELD_LABELS.get(path, (path, ""))
+    if path not in _FIELD_LABELS:
+        return None  # an unlabelled internal key is never shown raw
+    label, unit = _FIELD_LABELS[path]
     if isinstance(value, bool) or value is None:
         return f"{label}: {'sí' if value is True else 'no' if value is False else 'sin valor'}"
     if isinstance(value, (int, float)):
         return f"{label}: {_number(value)}{unit}"
     if isinstance(value, str):
-        return f"{label}: {value[:80]}"
+        return f"{label}: {_VALUE_LABELS.get(path, {}).get(value, value)[:80]}"
     return label
 
 
@@ -265,9 +417,10 @@ def reconcile_final_response(text: str, applied: dict | None, rejected: list | N
             return f"{base.rstrip()} Cambios no aplicados: " + "; ".join(_spanish_reason(item) for item in rejected) + "."
     if applied:
         changes = applied.get("changes") or []
-        fields = ", ".join(_saved_field_text(item["path"], item.get("after")) for item in changes if item.get("path"))
+        texts = [_saved_field_text(item["path"], item.get("after"), item.get("before")) for item in changes if item.get("path")]
+        fields = ", ".join(text for text in texts if text)
         detail = f" Campos guardados: {fields}." if fields else ""
-        summary = str(applied.get("summary") or "Cambios al artefacto").rstrip(". ")
+        summary = str(applied.get("summary") or "Cambios al diseño").rstrip(". ")
         saved_paths = {item.get("path") for item in changes}
         # A field refused once and then saved on a retry is not a rejection.
         rejected = [item for item in applied.get("rejected") or []
@@ -823,12 +976,9 @@ class ArtifactWorkspace:
                     "suggestion": "Pide al usuario los datos faltantes o complétalos desde una fuente confirmada."
                                   + (" Para los que están en found_in_sources, cita el valor y el archivo y pide "
                                      "que lo confirme; no le pidas que lo escriba." if found else "")}
-        if check["unconfirmed_critical"]:
-            return {"queued": False, "unconfirmed_critical": check["unconfirmed_critical"],
-                    "current_values": {p: get_path(check["normalized"], p) for p in check["unconfirmed_critical"]},
-                    "suggestion": "If the user already confirmed these values in a message, call confirm_inputs with "
-                                  "those paths and that message_id, then call request_potential_calculation again. "
-                                  "Otherwise ask the user to confirm them or give other values (set_fields)."}
+        # Assumed critical inputs no longer block: the calculation runs and its result is marked provisional
+        # (the same rule as the Resultado tab), so the autonomous loop can keep iterating while the user confirms.
+        assumed = list(check["unconfirmed_critical"])
         if not self.artifact_id or self.base_version is None:
             return {"queued": False, "suggestion": "Guarda primero el borrador como una versión del artefacto."}
         if diff(self.base, check["normalized"]):
@@ -893,6 +1043,9 @@ class ArtifactWorkspace:
                            level=EventLevel.PROGRESS, payload={"calculation_id": row["id"]})
         return {"queued": True, "calculation_id": row["id"], "artifact_id": self.artifact_id,
                 "version": self.base_version, "status": "pending",
+                **({"provisional": True, "assumed_inputs": assumed,
+                    "note": "El resultado será provisional: usa datos supuestos sin confirmar; dilo al presentarlo."}
+                   if assumed else {}),
                 "parameters": {k: parameters[k] for k in ("safety_standards", "x_over_r", "system_frequency_hz",
                                                           "fault_split", "discretization_m")},
                 "next": "Termina ahora con respond_to_user waits_for 'calculation'; se te reanudará con el resultado."}
@@ -977,7 +1130,7 @@ class ArtifactWorkspace:
                    "confirmed": True} for path in confirmations]
         if skipped and all(c["path"] == "name" for c in shown):
             return keep_draft({"error": "Nothing valid to save", "skipped": skipped})
-        change = {"summary": str(args.get("summary") or "Cambios al artefacto")[:300], "artifact_id": self.artifact_id,
+        change = {"summary": str(args.get("summary") or "Cambios al diseño")[:300], "artifact_id": self.artifact_id,
                   "base_version": self.base_version, "snapshot": normalized,
                   "provenance": provenance, "diff": shown,
                   "unconfirmed_critical": check["unconfirmed_critical"],
@@ -1244,10 +1397,12 @@ class GroundingDesignAgent:
                       level=EventLevel.WARNING, payload=block)
         if capacity["budgets"]:
             return StepOutcome(f"No puedo seguir: tu bolsa de tokens tiene {capacity['remaining']:,} disponibles y "
-                               f"cada paso del agente necesita al menos {minimum:,}. Pide al administrador que la "
-                               "amplíe; tus datos y versiones del diseño siguen guardados.".replace(",", "."))
-        return StepOutcome("No puedo trabajar todavía: tu cuenta no tiene una bolsa de tokens asignada para el "
-                           "agente. Pide al administrador que te asigne una; tus datos siguen guardados.")
+                               f"cada paso del agente necesita al menos {minimum:,}. Mejora tu plan o espera la recarga "
+                               "mensual en «Plan y facturación»; tus datos y versiones del diseño siguen guardados."
+                               .replace(",", "."))
+        return StepOutcome("Para trabajar con el agente necesitas un plan activo o un código de licencia: ve a «Plan y "
+                           "facturación». Mientras tanto puedes dibujar el plano y calcular a mano; tus datos siguen "
+                           "guardados.")
 
     def _history(self, run) -> list[dict]:
         with self.store.transaction() as db:
@@ -1589,14 +1744,16 @@ class GroundingDesignAgent:
                            f"resultado) como versión {restored['version']} y la estoy recalculando.",
                            calculation_id=queued["calculation_id"])
 
-    def _close_design_loop(self, runs, run, reason, candidate, used, limit, workspace=None):
+    def _close_design_loop(self, runs, run, reason, candidate, used, limit, workspace=None, current_score=None):
         if workspace is not None:
             restoring = self._restore_best_candidate(workspace, runs, run, reason, candidate, used, limit)
             if restoring is not None:
                 return restoring
+        history = ((run.get("usage") or {}).get("design_levers") or {}).get("history") or []
+        report = design_closing_report(reason, candidate, used, limit, history, current_score)
         result = {"reason": reason, "iterations_used": used, "max_iterations": limit,
                   "verdict": candidate.get("verdict") if candidate else "no_evaluable",
-                  "best_candidate": candidate}
+                  "best_candidate": candidate, "tried": report["tried"], "not_tried": report["not_tried"]}
         runs.set_usage_fields(run["id"], design_loop_result=result)
         runs.progress(run["id"], EventType.STEP_COMPLETED, "Optimización automática finalizada",
                       level=EventLevel.SUCCESS if reason == "goal_met" else EventLevel.WARNING,
@@ -1616,13 +1773,19 @@ class GroundingDesignAgent:
         messages = {
             "goal_met": "El diseño cumple los criterios evaluados.",
             "iteration_limit": "Se alcanzó el límite de iteraciones sin lograr cumplimiento.",
+            "levers_exhausted": "Probé todas las palancas disponibles sin lograr cumplimiento.",
             "no_improvement": "La última iteración no mejoró el margen de seguridad del mejor resultado.",
             "no_valid_candidate": "No se pudo guardar una mejora válida; no se creó una versión nueva.",
             "save_failed": "La mejora propuesta no pasó la validación; no se creó una versión nueva.",
             "calculation_failed": "No se pudo iniciar el recálculo de la mejora.",
-            "not_evaluable": "El resultado no permite confirmar cumplimiento; se requiere revisar los datos.",
+            "not_evaluable": "Algún criterio de seguridad no se pudo evaluar y ninguno incumple de forma "
+                             "comprobable; faltan datos para confirmar cumplimiento.",
         }
-        return StepOutcome(f"{messages[reason]} {best_text}Iteraciones usadas: {used}/{limit}.")
+        summary = closing_text(report)
+        text = f"{messages[reason]} {best_text}{summary + ' ' if summary else ''}Iteraciones usadas: {used}/{limit}."
+        payload = {"kind": "design_loop_closing", "design_loop_closing": report,
+                   "suggested_actions": report["suggested_actions"]}
+        return StepOutcome(text, payload=payload)
 
     def _automatic_iteration(self, client, prompts, workspace, run, runs, finished, mode, usage,
                              best_candidate=None):
@@ -1641,23 +1804,51 @@ class GroundingDesignAgent:
         limit = max_design_iterations()
         best_candidate = best_candidate or (run.get("usage") or {}).get("best_candidate")
         verdict = finished.get("verdict")
+        score = calculation_score(finished)
+        score = None if score == float("-inf") else score
         if verdict == "cumple":
-            return self._close_design_loop(runs, run, "goal_met", best_candidate, used, limit, workspace)
-        if verdict != "no_cumple":
-            return self._close_design_loop(runs, run, "not_evaluable", best_candidate, used, limit, workspace)
+            return self._close_design_loop(runs, run, "goal_met", best_candidate, used, limit, workspace, score)
+        has_better_evaluated = bool(best_candidate and best_candidate.get("score") is not None
+                                    and best_candidate.get("calculation_id") != finished.get("calculation_id"))
+        if verdict != "no_cumple" and not has_better_evaluated:
+            # Only a result with no failing criterion and an unassessed one lands here (see calculation_summary).
+            # When an earlier attempt WAS evaluable (e.g. a mesh finer than the engine can assess), this one counts
+            # as a regression instead: the branch below restores the best design and closes with "no_improvement".
+            return self._close_design_loop(runs, run, "not_evaluable", best_candidate, used, limit, workspace, score)
         if best_candidate and best_candidate.get("calculation_id") != finished.get("calculation_id"):
-            return self._close_design_loop(runs, run, "no_improvement", best_candidate, used, limit, workspace)
+            # An attempt that left the margin unchanged is a stall of its lever, not a regression: keep going.
+            stalled = score is not None and best_candidate.get("score") == score
+            if not stalled:
+                return self._close_design_loop(runs, run, "no_improvement", best_candidate, used, limit,
+                                               workspace, score)
         if used >= limit:
-            return self._close_design_loop(runs, run, "iteration_limit", best_candidate, used, limit, workspace)
+            return self._close_design_loop(runs, run, "iteration_limit", best_candidate, used, limit,
+                                           workspace, score)
+        history = list(((run.get("usage") or {}).get("design_levers") or {}).get("history") or [])
+        available = [lever for lever in LEVER_ORDER if lever != "conductor"]
+        if ((self._candidate(finished).get("dominant_criterion") or {}).get("criterion")) == "conductor_thermal":
+            available = ["conductor"] + available
+        preferred = (run.get("usage") or {}).get("preferred_lever")
+        if preferred in available and not history:
+            available = [preferred] + [lever for lever in available if lever != preferred]  # the user's choice goes first
+        lever = choose_lever(history, score, available)
+        if lever is None:
+            return self._close_design_loop(runs, run, "levers_exhausted", best_candidate, used, limit,
+                                           workspace, score)
+        history.append({"lever": lever, "score_before": score})
+        # `run["usage"]` is a snapshot: the closing paths below read the history from it.
+        run = {**run, "usage": {**(run.get("usage") or {}), "design_levers": {"history": history}}}
+        runs.set_usage_fields(run["id"], design_levers={"history": history})
         iteration = used + 1
         runs.set_usage_fields(run["id"], design_iterations=iteration)
         runs.progress(run["id"], EventType.SUBAGENT_STARTED,
-                      f"Iteración automática {iteration}/{limit}: ajustando la malla",
+                      f"Iteración automática {iteration}/{limit}: ajustando {LEVER_LABELS[lever]}",
                       level=EventLevel.PROGRESS,
-                      payload={"iteration": iteration, "max_iterations": limit})
-        task = ("El cálculo no cumple. Mejora la geometría conservando todos los datos críticos y las restricciones "
+                      payload={"iteration": iteration, "max_iterations": limit, "lever": lever})
+        task = ("El cálculo no cumple. Mejora el diseño conservando todos los datos críticos y las restricciones "
                 "del usuario. Prioriza la restricción dominante y aplica el cambio más conservador que pueda mejorar "
-                f"el margen. Resultado determinista: {json.dumps(finished, ensure_ascii=False)}")
+                f"el margen. {LEVER_TASKS[lever]} "
+                f"Resultado determinista: {json.dumps(finished, ensure_ascii=False)}")
         designed = run_grid_designer(client, prompts, workspace, task, usage)
         if not designed.get("applied") or designed.get("errors"):
             # The designer never produced a change that validates: drop it, never try to save it.
@@ -1685,7 +1876,7 @@ class GroundingDesignAgent:
                       level=EventLevel.SUCCESS,
                       payload={"iteration": iteration, "max_iterations": limit,
                                "artifact_version": saved["version"], "calculation_id": queued["calculation_id"]})
-        return StepOutcome(f"Ajusté la malla en la iteración {iteration}/{limit} y lancé un nuevo cálculo.",
+        return StepOutcome(f"Ajusté {LEVER_LABELS[lever]} en la iteración {iteration}/{limit} y lancé un nuevo cálculo.",
                            calculation_id=queued["calculation_id"])
 
     def _analyze(self, client, prompts, workspace, runs, run, finished, usage) -> dict:
