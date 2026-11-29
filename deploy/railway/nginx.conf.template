@@ -14,28 +14,27 @@ map $is_landing $entry_page {
 }
 
 # --- Rate limiting (per real client IP) -----------------------------------------------------------------------
-# Behind Railway the TCP peer is the platform edge (100.64.0.0/10 / private ranges), not the visitor. The realip
-# directives below (inside server) replace $remote_addr with the rightmost X-Forwarded-For hop that is NOT one of
-# those trusted ranges, so a client-forged XFF cannot choose its own bucket. If the edge ever came from a range not
-# listed there, every visitor would share one bucket (429s for all): add its CIDR to set_real_ip_from.
-# $binary_remote_addr is therefore the real client; X-Forwarded-For/X-Real-IP sent upstream are rewritten from it and
-# the API (client_ip.py, SPAT_TRUSTED_PROXIES) reads them only from these private peers.
-limit_req_zone $binary_remote_addr zone=auth_per_ip:10m rate=10r/m;
-limit_req_zone $binary_remote_addr zone=api_per_ip:10m rate=20r/s;
-limit_conn_zone $binary_remote_addr zone=per_ip:10m;
+# Behind Railway the TCP peer is internal (100.64.0.0/10) and X-Forwarded-For arrives as "<client>, <edge public IP>":
+# the edge appends its own address, so the RIGHTMOST hop is Railway's edge (a handful of shared IPs), not the visitor.
+# Measured in production logs (2026-11-29): every request carried exactly two hops. The visitor is therefore the hop
+# SECOND from the right; anything a client forges in its own X-Forwarded-For sits further left and is ignored.
+# $client_key holds that hop; if the header has fewer than two hops (direct access) it falls back to the TCP peer.
+# Do NOT use realip here: with the edge not in set_real_ip_from, $remote_addr would become the edge and every visitor
+# would share a few buckets (429s for everyone). X-Forwarded-For/X-Real-IP sent upstream are rewritten from
+# $client_key, so the API (client_ip.py, SPAT_TRUSTED_PROXIES) sees a single, already-resolved hop from this private peer.
+# If Railway ever changes the number of hops in front of this service, adjust the regex below.
+map $http_x_forwarded_for $client_key {
+    default $remote_addr;
+    ~([^,\s]+)\s*,\s*[^,\s]+\s*$ $1;
+}
+limit_req_zone $client_key zone=auth_per_ip:10m rate=10r/m;
+limit_req_zone $client_key zone=api_per_ip:10m rate=20r/s;
+limit_conn_zone $client_key zone=per_ip:10m;
 
 server {
     listen ${PORT};
     listen [::]:${PORT};
     server_name _;
-    set_real_ip_from 100.64.0.0/10;
-    set_real_ip_from 10.0.0.0/8;
-    set_real_ip_from 172.16.0.0/12;
-    set_real_ip_from 192.168.0.0/16;
-    set_real_ip_from fc00::/7;
-    set_real_ip_from 127.0.0.1;
-    real_ip_header X-Forwarded-For;
-    real_ip_recursive on;
     client_max_body_size 1m;
     client_body_timeout 15s;
     client_header_timeout 15s;
@@ -69,9 +68,9 @@ server {
         proxy_pass http://$api_upstream$request_uri;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Real-IP $client_key;
         # Overwrite (not append) so a client-sent X-Forwarded-For never reaches the API.
-        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-For $client_key;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 120s;
         # add_header in a location replaces the server-level ones, so they are repeated here.
@@ -91,9 +90,9 @@ server {
         proxy_pass http://$api_upstream$request_uri;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Real-IP $client_key;
         # Overwrite (not append) so a client-sent X-Forwarded-For never reaches the API.
-        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-For $client_key;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 120s;
     }
