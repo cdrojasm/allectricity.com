@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from sqlalchemy import create_engine, select, insert, update, delete, event
 from sqlalchemy.pool import StaticPool
 from src.infrastructure.persistence.identity_schema import TABLES
+from src.infrastructure.persistence import device_repository  # noqa: F401  registra TABLES["user_devices"]
 from src.infrastructure.persistence.sql_design_repository import SQLDesignRepository
 
 
