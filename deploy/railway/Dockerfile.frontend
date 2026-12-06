@@ -3,6 +3,10 @@ WORKDIR /app
 COPY app/package*.json ./
 RUN npm ci
 COPY app/ ./
+# Public PostHog settings, baked into the bundle at build time (set as Railway service variables).
+ARG VITE_POSTHOG_KEY
+ARG VITE_POSTHOG_HOST
+ENV VITE_POSTHOG_KEY=$VITE_POSTHOG_KEY VITE_POSTHOG_HOST=$VITE_POSTHOG_HOST
 RUN npm run build
 
 FROM nginx:stable-alpine

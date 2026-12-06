@@ -12,7 +12,10 @@ import { UsersAdminPage } from "./components/UsersAdminPage.jsx";
 import { BillingPage } from "./components/BillingPage.jsx";
 import { DevicesPage } from "./components/DevicesPage.jsx";
 import { EXPIRED_EVENT, installAuthenticatedFetch } from "./authFetch.js";
+import { initObservability, identifyUser, resetUser, captureError } from "./observability.js";
 import "./styles.css";
+initObservability();
+window.addEventListener("unhandledrejection", (event) => captureError(event.reason, { source: "unhandledrejection" }));
 
 // For about an hour the app lived under /app on a single domain; send those links to the same route at the root.
 if (/^\/app(\/|$)/.test(window.location.pathname)) {
@@ -211,6 +214,10 @@ function App() {
     logout();
     window.history.replaceState({}, "", "/");
   }
+  useEffect(() => {
+    if (user?.id) identifyUser({ id: user.id, role: (user.roles || [])[0] });
+    else resetUser();
+  }, [user?.id]);
   useEffect(() => {
     if (!notice) return undefined;
     const id = setTimeout(() => setNotice(""), 5000);

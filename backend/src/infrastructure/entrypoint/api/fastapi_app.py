@@ -58,6 +58,9 @@ def create_app(settings=None, services=None):
             from src.infrastructure.agents import telemetry
 
             telemetry.setup("api")  # traces of the units of work; a no-op without PHOENIX_ENDPOINT
+            from src.infrastructure.observability import error_tracking
+
+            error_tracking.setup("api")  # unhandled errors to PostHog; a no-op without POSTHOG_API_KEY
             from src.infrastructure.billing import plans
 
             plans.configured()  # misaligned MP_PLAN_* lists stop the API instead of selling a tier at another's price
@@ -68,6 +71,9 @@ def create_app(settings=None, services=None):
                 from src.infrastructure.agents import telemetry
 
                 telemetry.flush()
+                from src.infrastructure.observability import error_tracking
+
+                error_tracking.flush()
                 app.state.services.store.engine.dispose()
 
     environment = getattr(settings, "environment", os.getenv("SPAT_ENVIRONMENT", "local"))
@@ -231,6 +237,13 @@ def create_app(settings=None, services=None):
         return JSONResponse(
             {"detail": exc.message}, status_code=exc.status, headers=headers
         )
+
+    @app.exception_handler(Exception)
+    async def unhandled_error(request, exc):
+        from src.infrastructure.observability import error_tracking
+
+        error_tracking.capture_request_exception(request, exc)
+        return JSONResponse({"detail": "Internal Server Error"}, status_code=500)
 
     @app.exception_handler(IntegrityError)
     async def conflict(request, exc):

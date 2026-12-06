@@ -5,7 +5,7 @@ from email.message import EmailMessage
 from functools import lru_cache
 
 from celery import Celery
-from celery.signals import worker_process_init, worker_process_shutdown
+from celery.signals import task_failure, worker_process_init, worker_process_shutdown
 from src.application.use_cases.identity import now
 from src.application.use_cases.reset_mail import DeliverResetMail
 from src.infrastructure.persistence.identity_store import SQLIdentityStore
@@ -299,6 +299,9 @@ def _start_tracing(**_):
     from src.infrastructure.agents import telemetry
 
     telemetry.setup("worker")
+    from src.infrastructure.observability import error_tracking
+
+    error_tracking.setup("worker")
 
 
 @worker_process_shutdown.connect
@@ -306,6 +309,18 @@ def _flush_tracing(**_):
     from src.infrastructure.agents import telemetry
 
     telemetry.flush()
+    from src.infrastructure.observability import error_tracking
+
+    error_tracking.flush()
+
+
+@task_failure.connect
+def _report_task_failure(sender=None, exception=None, **_):
+    """Every task that ends in an error (retries included); only the task name goes along, never its arguments."""
+    from src.infrastructure.observability import error_tracking
+
+    if exception is not None:
+        error_tracking.capture_exception(exception, job_type=getattr(sender, "name", None))
 
 
 @lru_cache
