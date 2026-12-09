@@ -25,7 +25,7 @@ from src.infrastructure.entrypoint.api.constraint_profile_routes import (
     _selected_context,
 )
 from src.infrastructure.entrypoint.api.schemas import PotentialCalculationRequest
-from src.infrastructure.entrypoint.worker.tasks import calculate_artifact_potential
+from src.infrastructure.jobs.dispatcher import dispatch_task
 from src.infrastructure.persistence.constraint_profile_repository import ConstraintProfileRepository
 from src.infrastructure.persistence.material_catalog_repository import MaterialCatalogRepository
 from src.infrastructure.persistence.optimizer_run_repository import OptimizerRunRepository
@@ -322,9 +322,7 @@ def create_optimizer_run(project_id: str, payload: OptimizerRunRequest, request:
 
 
 def dispatch_discrete_run(run_id: str) -> None:
-    from src.infrastructure.entrypoint.worker.tasks import optimize_discrete
-
-    optimize_discrete.apply_async(args=[run_id], task_id=f"optimizer-discrete:{run_id}")
+    dispatch_task("spat.optimize_discrete", run_id, task_id=f"optimizer-discrete:{run_id}")
 
 
 # ---- topological optimizer (OPT-010…017 in the product): queued job, cancel, comparison, apply ------------------
@@ -378,9 +376,7 @@ class TopologyRunRequest(StrictModel):
 
 
 def dispatch_topology_run(run_id: str) -> None:
-    from src.infrastructure.entrypoint.worker.tasks import optimize_topology
-
-    optimize_topology.apply_async(args=[run_id], task_id=f"optimizer-topology:{run_id}")
+    dispatch_task("spat.optimize_topology", run_id, task_id=f"optimizer-topology:{run_id}")
 
 
 def max_runs_per_project() -> int:
@@ -584,7 +580,8 @@ def apply_optimizer_alternative(project_id: str, run_id: str, alternative_id: st
     if revalidation["status"] == "pending":
         # Dispatch only after the database transaction has committed, like a manual calculation request.
         try:
-            calculate_artifact_potential.apply_async(args=[revalidation["calculation_id"]], task_id=revalidation["calculation_id"])
+            dispatch_task("spat.calculate_artifact_potential", revalidation["calculation_id"],
+                          task_id=revalidation["calculation_id"])
         except Exception:
             potential_calculations.mark_dispatch_failed(request.app.state.services.store, revalidation["calculation_id"])
             revalidation = {**revalidation, "status": "failed", "detail": "No se pudo encolar el cálculo de revalidación"}

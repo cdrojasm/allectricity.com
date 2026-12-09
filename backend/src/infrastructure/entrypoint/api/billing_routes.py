@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 
 from src.infrastructure.billing import mercadopago
 from src.infrastructure.security import webhook_replay
-from src.infrastructure.entrypoint.worker.tasks import process_mercadopago_event
+from src.infrastructure.jobs.dispatcher import dispatch_task
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/billing", tags=["billing"])
@@ -118,7 +118,7 @@ async def _receive(url_mode, request: Request):
     stored, duplicate = await run_in_threadpool(_store, request.app.state.services.store, event)
     if stored["status"] == "received":
         try:
-            process_mercadopago_event.delay(stored["id"])
+            dispatch_task("spat.process_mercadopago_event", stored["id"])
         except Exception:  # the event is already persisted: the reconciler enqueues it later
             log.exception("Mercado Pago event %s stored but not queued", stored["id"])
     return {"received": True, "duplicate": duplicate}

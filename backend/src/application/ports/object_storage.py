@@ -1,0 +1,33 @@
+"""Application-facing contract for private object storage.
+
+The local MinIO and AWS S3 adapters implement the same storage operations. Malware
+inspection intentionally has its own port: GuardDuty reports asynchronously and
+cannot satisfy a synchronous ``scan(bytes)`` operation.
+"""
+
+from typing import Protocol
+
+
+class ObjectStorage(Protocol):
+    quarantine_bucket: str
+    allowed_buckets: dict[str, str]
+
+    def presign_upload(self, key: str, mime_type: str) -> str: ...
+
+    def presign_download(self, bucket: str, key: str, filename: str | None = None) -> str: ...
+
+    def missing_buckets(self) -> list[str]: ...
+
+    def read(self, key: str, max_bytes: int) -> bytes: ...
+
+    def read_object(self, bucket: str, key: str, max_bytes: int) -> bytes: ...
+
+    def exists(self, bucket: str, key: str) -> bool: ...
+
+    def remove_quarantine(self, key: str) -> None: ...
+
+    def detected_mime(self, data: bytes) -> str: ...
+
+    def promote(self, key: str, target_bucket: str, object_key: str, mime_type: str) -> None: ...
+
+    def write_object(self, bucket: str, key: str, data: bytes, content_type: str) -> None: ...

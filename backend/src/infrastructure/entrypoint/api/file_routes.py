@@ -8,7 +8,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from src.infrastructure.entrypoint.worker.tasks import scan_file_upload
+from src.infrastructure.jobs.dispatcher import dispatch_task
 from src.infrastructure.security.middleware import require
 from src.infrastructure.security import webhook_replay
 from src.infrastructure.security.input_limits import BoundedDict
@@ -48,6 +48,8 @@ async def minio_object_event(
     authorization: str | None = Header(default=None),
 ):
     """Accept MinIO bucket notifications and enqueue matching quarantine uploads."""
+    if storage_client().uses_async_malware_scan:
+        raise HTTPException(404, "MinIO notifications are disabled for S3 storage")
     expected = os.getenv("MINIO_WEBHOOK_AUTH_TOKEN", "")
     # MinIO sends "Bearer <token>" unless the configured token contains a space.
     provided = (authorization or "").removeprefix("Bearer ")
@@ -68,7 +70,7 @@ async def minio_object_event(
             db.change("file_uploads", upload["id"], status="scanning", updated_at=int(time()),
                       processing_started_at=None, last_error=None)
         try:
-            scan_file_upload.delay(upload["id"])
+            dispatch_task("spat.scan_file_upload", upload["id"])
         except Exception as exc:
             with request.app.state.services.store.transaction(write=True) as db:
                 db.change("file_uploads", upload["id"], status="pending", updated_at=int(time()),
@@ -99,12 +101,19 @@ def presign_upload(
                                                    owner_id=actor.user_id, limit=1000)
                          if item["filename"].casefold() == payload.filename.casefold()), None)
         if existing:
-            if payload.retry_upload_id != existing["id"] or existing["status"] != "expired":
+            retryable_s3_scan = (
+                storage_client().uses_async_malware_scan
+                and existing["status"] == "failed"
+                and existing.get("malware_scan_status") in {"failed", "pending"}
+            )
+            if (payload.retry_upload_id != existing["id"]
+                    or (existing["status"] != "expired" and not retryable_s3_scan)):
                 raise HTTPException(409, "Ya existe un archivo con ese nombre en este proyecto.")
             upload_id = existing["id"]
             db.change("file_uploads", upload_id, quarantine_key=quarantine_key, object_key=object_key,
                       expected_mime=payload.mime_type, status="pending", updated_at=now,
-                      last_error=None, processing_started_at=None, quarantine_deleted_at=None)
+                      malware_scan_status=None, last_error=None, processing_started_at=None,
+                      quarantine_deleted_at=None)
         else:
             db.add(
                 "file_uploads",
@@ -117,6 +126,7 @@ def presign_upload(
                 object_key=object_key,
                 expected_mime=payload.mime_type,
                 status="pending",
+                malware_scan_status=None,
                 created_at=now,
                 updated_at=now,
             )
@@ -193,10 +203,16 @@ def complete_upload(
             raise HTTPException(409, "Upload failed; use the retry endpoint")
         if upload["status"] == "scanning":
             return {"upload_id": upload_id, "status": "scanning"}
+        if storage_client().uses_async_malware_scan:
+            # GuardDuty scans the quarantine object after S3 receives the PUT.
+            # Do not enqueue processing from this user-triggered endpoint.
+            if not storage_client().exists(storage_client().quarantine_bucket, upload["quarantine_key"]):
+                raise HTTPException(409, "The upload has not reached quarantine yet")
+            return {"upload_id": upload_id, "status": "scanning"}
         db.change("file_uploads", upload_id, status="scanning", updated_at=int(time()),
                   processing_started_at=None, last_error=None)
     try:
-        scan_file_upload.delay(upload_id)
+        dispatch_task("spat.scan_file_upload", upload_id)
     except Exception as exc:
         with request.app.state.services.store.transaction(write=True) as db:
             db.change("file_uploads", upload_id, status="pending", updated_at=int(time()),
@@ -234,6 +250,11 @@ def retry_upload(upload_id: str, request: Request, actor=Depends(require("files:
                           last_error="El archivo ya no está disponible en cuarentena. Vuelve a cargarlo.")
         raise HTTPException(409, "The original upload is no longer available; upload the file again")
 
+    if storage.uses_async_malware_scan and upload.get("malware_scan_status") != "clean":
+        # A retry cannot claim the old GuardDuty result is still valid. A fresh
+        # object upload must produce a new result before processing can resume.
+        raise HTTPException(409, "Upload the file again to request a fresh malware scan")
+
     with store.transaction(write=True) as db:
         current = db.one("file_uploads", id=upload_id, owner_id=actor.user_id)
         if not current:
@@ -243,7 +264,7 @@ def retry_upload(upload_id: str, request: Request, actor=Depends(require("files:
         db.change("file_uploads", upload_id, status="scanning", updated_at=int(time()),
                   processing_started_at=None, last_error=None)
     try:
-        scan_file_upload.delay(upload_id)
+        dispatch_task("spat.scan_file_upload", upload_id)
     except Exception as exc:
         with store.transaction(write=True) as db:
             db.change("file_uploads", upload_id, status="failed", updated_at=int(time()),

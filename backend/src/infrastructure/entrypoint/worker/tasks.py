@@ -11,6 +11,8 @@ from src.application.use_cases.reset_mail import DeliverResetMail
 from src.infrastructure.persistence.identity_store import SQLIdentityStore
 from src.infrastructure.security.providers import FernetMessages
 from src.infrastructure.storage.object_storage import ObjectStorage
+from src.infrastructure.jobs.dispatcher import dispatch_task
+from src.infrastructure.jobs.queue_mapping import TASK_QUEUES
 
 celery_app = Celery(
     "spat", broker=os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
@@ -25,25 +27,7 @@ celery_app.conf.update(
     broker_connection_retry_on_startup=True,
     timezone="UTC",
     task_default_queue="default",
-    task_routes={
-        "spat.discover_materials": {"queue": "agent"},
-        "spat.agent_run_step": {"queue": "agent"},
-        "spat.resolve_chat_message": {"queue": "agent"},
-        "spat.scan_file_upload": {"queue": "documents"},
-        "spat.reprocess_document": {"queue": "documents"},
-        "spat.reconcile_file_uploads": {"queue": "documents"},
-        "spat.calculate_artifact_potential": {"queue": "calculations"},
-        "spat.optimize_topology": {"queue": "optimizer"},
-        "spat.optimize_discrete": {"queue": "optimizer"},
-        "spat.render_study_pdf": {"queue": "render"},
-        "spat.dispatch_reset_mail": {"queue": "mail"},
-        "spat.send_reset_mail": {"queue": "mail"},
-        # Light HTTP lookups against Mercado Pago: served by the mail worker (`-Q mail,billing`).
-        "spat.process_mercadopago_event": {"queue": "billing"},
-        "spat.reconcile_mercadopago_events": {"queue": "billing"},
-        "spat.create_mercadopago_subscription": {"queue": "billing"},
-        "spat.enforce_subscriptions": {"queue": "billing"},
-    },
+    task_routes={name: {"queue": queue} for name, queue in TASK_QUEUES.items()},
     beat_schedule={
         "reset-mail-outbox": {"task": "spat.dispatch_reset_mail", "schedule": 15.0},
         "reconcile-file-uploads": {"task": "spat.reconcile_file_uploads", "schedule": 60.0},
@@ -86,8 +70,11 @@ def discover_materials_job(job_id):
             db.change("material_discovery_jobs", job_id, status="completed", result=result,
                       error=None, updated_at=int(now()))
     except material_catalog_discovery.DiscoveryNotConfigured:
-        error = ("Búsqueda de materiales no configurada. Define OPENROUTER_API_KEY y OPENROUTER_MODEL "
-                 "(o TAVILY_API_KEY).")
+        if os.getenv("LLM_PROVIDER", "openrouter").strip().lower() == "bedrock":
+            error = "Búsqueda de materiales no configurada. Define TAVILY_API_KEY para búsqueda web con Bedrock."
+        else:
+            error = ("Búsqueda de materiales no configurada. Define OPENROUTER_API_KEY y OPENROUTER_MODEL "
+                     "(o TAVILY_API_KEY).")
         with store.transaction(write=True) as db:
             db.change("material_discovery_jobs", job_id, status="failed", error=error, updated_at=int(now()))
     except material_catalog_discovery.DiscoveryProviderError as exc:
@@ -113,7 +100,8 @@ def send_async_job(job: dict) -> None:
     """Publish a committed job to the queue whose worker carries its dependencies."""
     from src.domain.jobs import QUEUES, JobKind
 
-    run_async_job.apply_async(args=[job["id"]], task_id=job["id"], queue=QUEUES[JobKind(job["kind"])])
+    dispatch_task("spat.run_async_job", job["id"], task_id=job["id"],
+                  queue=QUEUES[JobKind(job["kind"])])
 
 
 @celery_app.task(name="spat.render_study_pdf", autoretry_for=(Exception,), retry_backoff=30, max_retries=2)
@@ -269,10 +257,42 @@ class ResendMailer:
                 raise RuntimeError(f"Resend respondió {response.status}")
 
 
+class SESMailer:
+    """Amazon SES v2 mailer. Lambda uses its execution role; no SMTP/API key is stored."""
+
+    def __init__(self, client=None):
+        if client is None:
+            import boto3
+
+            client = boto3.client("sesv2", region_name=os.getenv("AWS_REGION") or "us-east-1")
+        self.client = client
+
+    def send_reset(self, recipient, reset_url, message_id):
+        sender = os.getenv("MAIL_FROM") or os.environ["SMTP_FROM"]
+        body = {
+            "Text": {"Data": reset_body(reset_url), "Charset": "UTF-8"},
+            "Html": {"Data": reset_html(reset_url), "Charset": "UTF-8"},
+        }
+        request = {
+            "FromEmailAddress": sender,
+            "Destination": {"ToAddresses": [recipient]},
+            "Content": {"Simple": {
+                "Subject": {"Data": RESET_SUBJECT, "Charset": "UTF-8"},
+                "Body": body,
+            }},
+            "EmailTags": [{"Name": "outbox_message_id", "Value": str(message_id)}],
+        }
+        if configuration_set := os.getenv("SES_CONFIGURATION_SET", "").strip():
+            request["ConfigurationSetName"] = configuration_set
+        self.client.send_email(**request)
+
+
 def mailer():
     provider = os.getenv("MAIL_PROVIDER", "smtp").lower()
     if provider == "resend":
         return ResendMailer()
+    if provider == "ses":
+        return SESMailer()
     if provider == "smtp":
         return SMTPMailer()
     raise ValueError(f"MAIL_PROVIDER desconocido: {provider}")
@@ -288,9 +308,16 @@ def dependencies():
 
 @lru_cache
 def knowledge_graph():
-    from src.infrastructure.persistence.knowledge_graph_store import Neo4jKnowledgeGraph
+    backend = os.getenv("SPAT_KNOWLEDGE_GRAPH_BACKEND", "neo4j").strip().lower()
+    if backend == "postgres":
+        from src.infrastructure.persistence.postgres_knowledge_graph import PostgresKnowledgeGraph
 
-    return Neo4jKnowledgeGraph.from_env()
+        return PostgresKnowledgeGraph(upload_store().engine)
+    if backend == "neo4j":
+        from src.infrastructure.persistence.knowledge_graph_store import Neo4jKnowledgeGraph
+
+        return Neo4jKnowledgeGraph.from_env()
+    raise ValueError("SPAT_KNOWLEDGE_GRAPH_BACKEND must be 'neo4j' or 'postgres'")
 
 
 @worker_process_init.connect
@@ -338,7 +365,7 @@ def dispatch_reset_mail():
             if row["available_at"] <= now()
         ][:100]
     for message_id in pending:
-        send_reset_mail.delay(message_id)
+        dispatch_task("spat.send_reset_mail", message_id)
 
 
 @celery_app.task(
@@ -361,14 +388,14 @@ def agent_run_step(run_id):
 
     store = upload_store()
     run_step(store, run_id, design_agent.GroundingDesignAgent(store) if design_agent.enabled() else None,
-             dispatch_calculation=lambda calculation_id: calculate_artifact_potential.apply_async(
-                 args=[calculation_id], task_id=calculation_id))
+             dispatch_calculation=lambda calculation_id: dispatch_task(
+                 "spat.calculate_artifact_potential", calculation_id, task_id=calculation_id))
 
 
 def enqueue_agent_step(run_id):
     from uuid import uuid4
 
-    agent_run_step.apply_async(args=[run_id], task_id=f"{run_id}:{uuid4().hex[:12]}")
+    dispatch_task("spat.agent_run_step", run_id, task_id=f"{run_id}:{uuid4().hex[:12]}")
 
 
 @celery_app.task(name="spat.resolve_chat_message")
@@ -433,6 +460,11 @@ def scan_file_upload(self, upload_id):
                   attempt_count=int(upload.get("attempt_count") or 0) + 1, last_error=None)
 
     storage = ObjectStorage()
+    # GuardDuty Malware Protection for S3 reports asynchronously. Only the
+    # trusted EventBridge callback persists "clean"; regular API/reconciler
+    # jobs must wait without reading or promoting the quarantine object.
+    if storage.uses_async_malware_scan and upload.get("malware_scan_status") != "clean":
+        return
     maximum = int(os.getenv("UPLOAD_MAX_BYTES", str(20 * 1024 * 1024)))
     try:
         if not storage.exists(storage.quarantine_bucket, upload["quarantine_key"]):
@@ -450,7 +482,8 @@ def scan_file_upload(self, upload_id):
         detected = storage.detected_mime(data)
         if detected != upload["expected_mime"]:
             raise ValueError("File content does not match the declared MIME type")
-        storage.scan(data)
+        if not storage.uses_async_malware_scan:
+            storage.scan(data)
         source, run = extract_knowledge(upload, data, detected, knowledge_graph())
         announce_interrogation(store, upload, run)
         ocr = source.ocr
@@ -590,7 +623,7 @@ def reconcile_mercadopago_events():
     from src.infrastructure.billing import events
 
     for event_id in events.stale_events(upload_store()):
-        process_mercadopago_event.delay(event_id)
+        dispatch_task("spat.process_mercadopago_event", event_id)
 
 
 @celery_app.task(name="spat.reconcile_file_uploads")
@@ -627,6 +660,16 @@ def reconcile_file_uploads():
             stale_after = pending_after if status == "pending" else scanning_after if started_at else queued_after
             if stale_age < stale_after:
                 continue
+            # S3's result callback, rather than the polling reconciler, is the
+            # authority that releases an object for extraction. Still expire
+            # uploads whose client never completed the PUT.
+            if storage.uses_async_malware_scan and upload.get("malware_scan_status") != "clean":
+                if (status == "pending" and age >= orphan_after
+                        and not storage.exists(storage.quarantine_bucket, upload["quarantine_key"])):
+                    transition(upload, status, status="expired", updated_at=now,
+                               processing_started_at=None,
+                               last_error="La carga expiró antes de completarse. Sube el archivo de nuevo.")
+                continue
             quarantine_exists = storage.exists(storage.quarantine_bucket, upload["quarantine_key"])
             if not quarantine_exists:
                 promoted = storage.exists(upload["target_bucket"], upload["object_key"])
@@ -650,7 +693,7 @@ def reconcile_file_uploads():
                               last_error=None):
                 continue
             try:
-                scan_file_upload.delay(upload["id"])
+                dispatch_task("spat.scan_file_upload", upload["id"])
             except Exception:
                 with store.transaction(write=True) as db:
                     current = db.one("file_uploads", id=upload["id"])

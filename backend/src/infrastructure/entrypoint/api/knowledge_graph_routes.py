@@ -182,10 +182,10 @@ def reprocess_document(project_id: str, upload_id: str, request: Request,
         upload = db.one("file_uploads", id=upload_id, project_id=project_id)
     if not upload or upload["status"] != "available":
         raise HTTPException(404, "Document not found")
-    from src.infrastructure.entrypoint.worker.tasks import reprocess_document as task
+    from src.infrastructure.jobs.dispatcher import dispatch_task
 
     try:
-        task.delay(upload_id)
+        dispatch_task("spat.reprocess_document", upload_id)
     except Exception as exc:
         raise HTTPException(503, "Unable to queue document reprocessing") from exc
     return {"upload_id": upload_id, "status": "queued"}

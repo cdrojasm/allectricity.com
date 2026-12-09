@@ -181,6 +181,7 @@ file_uploads = Table(
     Column("object_key", String(512), nullable=False),
     Column("expected_mime", String(120), nullable=False),
     Column("status", String(20), nullable=False),
+    Column("malware_scan_status", String(20)),
     Column("ocr_confidence", Float),
     Column("ocr_low_confidence_ratio", Float),
     Column("ocr_needs_review", Boolean, nullable=False, server_default="false"),
