@@ -88,11 +88,20 @@ class PostgresKnowledgeGraph(KnowledgeGraphRepository):
             doc.update(latest_run_id=run["run_id"], updated_at=now,
                        created_at=prior_doc["created_at"] if prior_doc else now)
             self._upsert(conn, kg_documents, doc, ["upload_id"], {k: v for k, v in doc.items() if k != "created_at"})
-            run_data = _json_run(run)
-            run_data.update(llm_tokens=int(run.get("llm_tokens") or 0),
-                            superseded_by=None, started_at=int(run.get("started_at") or now))
-            run_data["payload"] = run_data.copy()
-            self._insert_ignore(conn, kg_runs, run_data, ["run_id"])
+            run_payload = _json_run(run)
+            run_payload.update(llm_tokens=int(run.get("llm_tokens") or 0),
+                               superseded_by=None, started_at=int(run.get("started_at") or now))
+            run_row = {
+                "run_id": run["run_id"],
+                "project_id": run["project_id"],
+                "upload_id": run["upload_id"],
+                "started_at": run_payload["started_at"],
+                "status": run_payload.get("status") or "unknown",
+                "llm_tokens": run_payload["llm_tokens"],
+                "superseded_by": None,
+                "payload": run_payload,
+            }
+            self._insert_ignore(conn, kg_runs, run_row, ["run_id"])
             old_runs = conn.execute(select(kg_runs.c.run_id).where(
                 kg_runs.c.upload_id == run["upload_id"], kg_runs.c.run_id != run["run_id"],
                 kg_runs.c.superseded_by.is_(None))).scalars().all()
