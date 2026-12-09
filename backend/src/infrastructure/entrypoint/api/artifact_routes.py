@@ -19,7 +19,8 @@ from src.infrastructure.entrypoint.api.schemas import (GroundingArtifactRequest,
 from src.domain.spat import soil_materials
 from src.infrastructure.calculations.conductor_thermal_profiles import thermal_profile_catalog
 from src.application.use_cases.agent_runs import AgentRuns
-from src.infrastructure.entrypoint.worker.tasks import calculate_artifact_potential, enqueue_agent_step
+from src.infrastructure.jobs.dispatcher import dispatch_task
+from src.infrastructure.entrypoint.worker.tasks import enqueue_agent_step
 from src.infrastructure.security.middleware import require
 from src.infrastructure.entrypoint.api.file_routes import storage_client
 from src.infrastructure.processing.measurement_tables import XLSX_MIME
@@ -489,7 +490,7 @@ def request_potential_calculation(project_id: str, artifact_id: str, version: in
             raise HTTPException(exc.status, exc.detail) from exc
     # Dispatch only after the database transaction has committed.
     try:
-        calculate_artifact_potential.apply_async(args=[row["id"]], task_id=row["id"])
+        dispatch_task("spat.calculate_artifact_potential", row["id"], task_id=row["id"])
     except Exception as exc:
         potential_calculations.mark_dispatch_failed(store, row["id"])
         raise HTTPException(503, "Unable to queue potential calculation") from exc

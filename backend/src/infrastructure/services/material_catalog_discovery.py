@@ -370,6 +370,11 @@ def discover(*, geography: dict, category: str, query: str, max_results=8,
     search_query = " ".join(part for part in (user_query, category, location, "materiales puesta a tierra proveedor") if part)
     now = datetime.now(timezone.utc).isoformat()
     tavily = bool(os.getenv("TAVILY_API_KEY", "").strip())
+    if not tavily and llm_provider.provider() == "bedrock":
+        # `openrouter:web_search` is a provider-specific Responses tool, not a
+        # portable Bedrock capability. Keep material lookup explicit instead
+        # of sending an invalid tool request to Bedrock.
+        raise DiscoveryNotConfigured
     if tavily:
         found = _tavily_search(search_query, country, limit)
         leads = []

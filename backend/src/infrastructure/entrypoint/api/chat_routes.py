@@ -5,7 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from src.application.use_cases.agent_runs import AgentRuns, message_order, now_ms
 from src.domain.agent.run import TERMINAL
-from src.infrastructure.entrypoint.worker.tasks import enqueue_agent_step, resolve_chat_message
+from src.infrastructure.entrypoint.worker.tasks import enqueue_agent_step
+from src.infrastructure.jobs.dispatcher import revoke_task
 from src.infrastructure.security.middleware import require
 
 router = APIRouter(prefix="/api/v1", tags=["chat"])
@@ -198,5 +199,5 @@ def cancel_message(message_id: str, request: Request, actor=Depends(require())):
     if message["status"] == "completed":
         return {"message_id": message_id, "status": message["status"], "cancelled": False}
     if task_id:
-        resolve_chat_message.app.control.revoke(task_id, terminate=True, signal="SIGTERM")
+        revoke_task(task_id, terminate=True, signal="SIGTERM")
     return {"message_id": message_id, "status": message["status"], "cancelled": bool(task_id)}

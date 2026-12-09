@@ -47,6 +47,8 @@ RULES = [
     # What every image is built from.
     ((".dockerignore",), ORDER),
     # Deploy tooling and local-only files change no image.
+    # AWS Terraform has a separate GitHub Actions pipeline; never deploy Railway for it.
+    (("infra/aws/terraform/",), []),
     (("deploy/", "scripts/", "Makefile", "config/", "resources/"), []),
 ]
 
@@ -73,6 +75,7 @@ NO_BACKEND_TESTS = (
     "deploy/railway/Dockerfile.frontend", "deploy/railway/nginx.conf.template", "deploy/railway/Dockerfile.minio",
     "deploy/railway/minio-start.sh", "deploy/railway/README.md", "deploy/railway/changed_services.py",
     "deploy/railway/deploy_services.py", ".github/workflows/deploy.yml", "resources/minio/",
+    "infra/aws/terraform/", ".github/workflows/aws-",
 )
 
 LABEL = re.compile(r"\[(ci|deploy):\s*([^\]]*)\]", re.IGNORECASE)
@@ -132,6 +135,7 @@ def self_test():
         ("deploy/local/docker/Dockerfile.worker",): WORKERS,
         ("resources/minio/plantillas-medicion/a.xlsx",): ["minio"],
         (".github/workflows/deploy.yml", "deploy/railway/changed_services.py"): [],
+        ("infra/aws/terraform/main.tf", ".github/workflows/aws-terraform-validate.yml"): [],
     }
     for paths, expected in cases.items():
         got, unknown = services_for(paths)
@@ -140,6 +144,7 @@ def self_test():
 
     assert not needs_backend_tests(["app/src/App.jsx", "docs/a.md", "deploy/railway/Dockerfile.frontend.dockerignore"])
     assert not needs_backend_tests([".github/workflows/deploy.yml", "CLAUDE.md", ""])
+    assert not needs_backend_tests(["infra/aws/terraform/main.tf", ".github/workflows/aws-terraform-validate.yml"])
     for path in ("backend/src/x.py", "tests/test_x.py", "Makefile", "dependencies/requirements.txt",
                  "services/potential_engine/src/main.cpp", ".github/workflows/ci.yml", "something/new.txt"):
         assert needs_backend_tests(["app/src/App.jsx", path]), path

@@ -35,6 +35,17 @@ def check_object_storage(request):
 
 
 def check_redis(request):
+    if os.getenv("SPAT_RUNTIME", "local").strip().lower() == "aws":
+        from src.infrastructure.jobs.dispatcher import SQSJobDispatcher
+
+        queues = SQSJobDispatcher().queue_urls
+        if not queues:
+            raise RuntimeError("No hay URLs de colas SQS configuradas")
+        from src.infrastructure.jobs.queue_mapping import TASK_QUEUES
+        missing = sorted({TASK_QUEUES.get(name, "default") for name in TASK_QUEUES} - queues.keys())
+        if missing:
+            raise RuntimeError(f"Faltan URLs SQS para: {', '.join(missing)}")
+        return
     import redis
 
     client = redis.Redis.from_url(os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0"),
@@ -46,6 +57,12 @@ def check_redis(request):
 
 
 def check_worker(request):
+    if os.getenv("SPAT_RUNTIME", "local").strip().lower() == "aws":
+        # Lambda workers are event-source driven and do not expose Celery's ping.
+        # This verifies deployment mode only; queue mappings are checked above.
+        if not os.getenv("AWS_LAMBDA_FUNCTION_NAME") and not os.getenv("SPAT_AWS_WORKERS_CONFIGURED"):
+            raise RuntimeError("No se detectó runtime Lambda ni configuración de workers AWS")
+        return
     from src.infrastructure.entrypoint.worker.tasks import celery_app
 
     if not celery_app.control.ping(timeout=2.0):
@@ -53,6 +70,12 @@ def check_worker(request):
 
 
 def check_antivirus(request):
+    if storage_client().uses_async_malware_scan:
+        if os.getenv("GUARDDUTY_MALWARE_PROTECTION_ENABLED", "").strip().lower() != "true":
+            raise RuntimeError("GuardDuty Malware Protection for S3 no está habilitado en configuración")
+        if not os.getenv("GUARDDUTY_EVENT_RULE_ARN") and not os.getenv("SPAT_GUARDDUTY_EVENTS_CONFIGURED"):
+            raise RuntimeError("No se configuró la entrega de resultados GuardDuty")
+        return
     host, port = os.getenv("CLAMAV_HOST", "clamav"), int(os.getenv("CLAMAV_PORT", "3310"))
     with socket.create_connection((host, port), timeout=3) as connection:
         connection.settimeout(3)
@@ -62,6 +85,12 @@ def check_antivirus(request):
 
 
 def check_ocr(request):
+    if os.getenv("OCR_BACKEND", "service").strip().lower() == "textract":
+        if not (os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")):
+            raise RuntimeError("AWS_REGION es obligatorio para Textract")
+        if os.getenv("TEXTRACT_ENABLED", "true").strip().lower() != "true":
+            raise RuntimeError("Textract está deshabilitado en configuración")
+        return
     url = os.getenv("OCR_SERVICE_URL", "http://ocr:8080").rstrip("/") + "/health"
     with urlopen(url, timeout=3) as response:
         if json.loads(response.read(4096)).get("status") != "ok":
@@ -72,7 +101,10 @@ def check_knowledge_graph(request):
     graph = request.app.state.services.knowledge_graph
     if graph is None:
         raise LookupError("No configurado")
-    graph.driver.verify_connectivity()
+    if hasattr(graph, "health_check"):
+        graph.health_check()
+    else:
+        graph.driver.verify_connectivity()
 
 
 def check_potential_engine(request):

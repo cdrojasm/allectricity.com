@@ -1273,8 +1273,15 @@ class GroundingDesignAgent:
                                     "mime_type": row["expected_mime"]} for row in files]},
         }
         try:
-            from src.infrastructure.persistence.knowledge_graph_store import Neo4jKnowledgeGraph
-            graph = Neo4jKnowledgeGraph.from_env()
+            backend = os.getenv("SPAT_KNOWLEDGE_GRAPH_BACKEND", "neo4j").strip().lower()
+            if backend == "postgres":
+                from src.infrastructure.persistence.postgres_knowledge_graph import PostgresKnowledgeGraph
+                graph = PostgresKnowledgeGraph(self.store.engine)
+            elif backend == "neo4j":
+                from src.infrastructure.persistence.knowledge_graph_store import Neo4jKnowledgeGraph
+                graph = Neo4jKnowledgeGraph.from_env()
+            else:
+                raise ValueError("SPAT_KNOWLEDGE_GRAPH_BACKEND must be 'neo4j' or 'postgres'")
             if graph:
                 try:
                     context["sources"]["knowledge_graph"] = graph.summary(run["project_id"])

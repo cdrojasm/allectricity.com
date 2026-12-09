@@ -5,6 +5,9 @@
 > El solver (`SV-NN`) y el optimizador de diseño (`OP-NN`, extiende BL-20) tienen backlogs propios:
 > [BACKLOG_SOLVER.md](BACKLOG_SOLVER.md) y [BACKLOG_OPTIMIZADOR.md](BACKLOG_OPTIMIZADOR.md).
 > El backlog de seguridad y vulnerabilidades (`SEC-NN`) está en [BACKLOG_SEGURIDAD.md](BACKLOG_SEGURIDAD.md).
+> La propuesta de optimización de costos y migración serverless a AWS (`AWS-NN`) está en [BACKLOG_OPTIMIZACION_AWS.md](BACKLOG_OPTIMIZACION_AWS.md); aún requiere línea base y decisión de arquitectura.
+> El presupuesto proyectado por escenario está en [PRESUPUESTO_AWS.md](PRESUPUESTO_AWS.md).
+> El plan detallado de migración compatible con local, Terraform y CI/CD está en [PLAN_MIGRACION_AWS.md](PLAN_MIGRACION_AWS.md).
 
 ## Priorización vigente (revisión del 15 nov 2026)
 

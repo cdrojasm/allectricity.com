@@ -1,0 +1,43 @@
+name: aws-terraform-validate
+
+on:
+  pull_request:
+    paths:
+      - 'infra/aws/terraform/**'
+      - '.github/workflows/aws-terraform-validate.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'infra/aws/terraform/**'
+      - '.github/workflows/aws-terraform-validate.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Terraform format and validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        root:
+          - infra/aws/terraform
+          - infra/aws/terraform/bootstrap
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false
+
+      - name: Format
+        run: terraform -chdir="${{ matrix.root }}" fmt -check -recursive
+
+      - name: Initialize without cloud credentials or remote state
+        run: terraform -chdir="${{ matrix.root }}" init -backend=false -input=false
+
+      - name: Validate
+        run: terraform -chdir="${{ matrix.root }}" validate -no-color

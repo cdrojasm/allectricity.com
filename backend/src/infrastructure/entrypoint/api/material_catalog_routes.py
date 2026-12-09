@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from src.domain.jobs import JobKind
 from src.infrastructure.entrypoint.api.job_routes import queue_job, require_llm_capacity
+from src.infrastructure.jobs.dispatcher import dispatch_task
 from src.infrastructure.services import material_catalog_discovery
 from src.infrastructure.security.middleware import require
 
@@ -94,8 +95,6 @@ def save_material_catalog_conversation(project_id: str, payload: CatalogAssistan
 @router.post("/discover", status_code=202)
 def discover_materials(payload: MaterialDiscoveryRequest, request: Request, _actor=Depends(require())):
     """Queue traceable web discovery; clients poll the returned job id."""
-    from src.infrastructure.entrypoint.worker.tasks import discover_materials_job
-
     job_id = uuid4().hex
     current_time = int(time())
     request_data = payload.model_dump()
@@ -105,7 +104,7 @@ def discover_materials(payload: MaterialDiscoveryRequest, request: Request, _act
                status="queued", request=request_data, result=None, error=None,
                created_at=current_time, updated_at=current_time)
     try:
-        discover_materials_job.delay(job_id)
+        dispatch_task("spat.discover_materials", job_id)
     except Exception as exc:
         with store.transaction(write=True) as db:
             db.change("material_discovery_jobs", job_id, status="failed",

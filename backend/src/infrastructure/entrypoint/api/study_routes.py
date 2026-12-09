@@ -15,6 +15,7 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from src.domain.agent.patches import unconfirmed_critical
 from src.domain.jobs import JobKind
 from src.infrastructure.entrypoint.api.job_routes import queue_job, require_llm_capacity
+from src.infrastructure.jobs.dispatcher import dispatch_task
 from src.infrastructure.security.middleware import require
 from src.infrastructure.services.study_text import denies_results as _denies_results  # noqa: F401
 from src.infrastructure.services.study_text import latest_completed as _latest_completed
@@ -362,8 +363,7 @@ def request_study_pdf(project_id: str, study_id: str, request: Request, actor=De
         if study["status"] != "published": raise HTTPException(409, "Only published studies can be rendered")
         db.change("studies", study_id, pdf_status="pending", pdf_error=None, pdf_updated_at=int(time()))
     try:
-        from src.infrastructure.entrypoint.worker.tasks import render_study_pdf
-        render_study_pdf.delay(study_id)
+        dispatch_task("spat.render_study_pdf", study_id)
     except Exception as exc:
         with request.app.state.services.store.transaction(write=True) as db:
             db.change("studies", study_id, pdf_status="failed", pdf_error="No se pudo poner el PDF en cola", pdf_updated_at=int(time()))

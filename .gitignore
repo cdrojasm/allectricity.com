@@ -5,6 +5,8 @@ __pycache__/
 .venv/
 .env
 data/
+!infra/aws/terraform/modules/data/
+!infra/aws/terraform/modules/data/**
 artifacts/
 node_modules/
 services/potential_engine/build/

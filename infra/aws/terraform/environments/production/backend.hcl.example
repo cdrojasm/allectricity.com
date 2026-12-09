@@ -1,0 +1,5 @@
+bucket       = "FILL_AFTER_BOOTSTRAP"
+key          = "allectricity/production/terraform.tfstate"
+region       = "us-east-1"
+encrypt      = true
+use_lockfile = true

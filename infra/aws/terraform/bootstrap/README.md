@@ -1,0 +1,25 @@
+# Bootstrap del state Terraform
+
+Esta configuración se aplica una sola vez con un state local temporal que no se versiona. El bucket no se destruye (`prevent_destroy`), queda privado, versionado y cifrado.
+
+1. Copiar `terraform.tfvars.example` a `terraform.tfvars` (se crea al empezar la implementación) y poner el nombre globalmente único elegido para el bucket.
+2. Ejecutar `terraform init`, `terraform plan` y `terraform apply` con un perfil AWS local del owner.
+3. Completar `environments/{staging,production}/backend.hcl` con el bucket creado y ejecutar `terraform init -migrate-state` por entorno.
+4. Guardar outputs ARN/nombre en GitHub variables, nunca el state ni credenciales.
+
+El pipeline no aplica bootstrap: requiere sesión inicial del owner y permisos administrativos acotados para crear el bucket inicial, el proveedor OIDC y sus roles.
+
+## Variables de GitHub Actions
+
+En `cdrojasm/allectricity.com`, configura **Actions → Variables** (no Secrets vacíos):
+
+- Repository variables: `AWS_TF_STATE_BUCKET` (nombre del bucket bootstrap), `AWS_REGION` (`us-east-1`), `AURORA_ENGINE_VERSION` (`17.11`) y `AWS_TERRAFORM_PLAN_ROLE_ARN` (rol de solo plan, restringido a `refs/heads/main`).
+- Environment variables para cada environment `staging` y `production`: `AWS_TERRAFORM_ROLE_ARN` (rol apply de ese entorno). Configura aprobación requerida para `production`.
+
+El workflow requiere un proveedor IAM OIDC para `token.actions.githubusercontent.com` y roles de plan/apply. El inicio de sesión humano federado (por ejemplo Google mediante IAM Identity Center/SAML) no crea esos roles ni autentica GitHub Actions. La cuenta inspeccionada todavía no tiene el proveedor GitHub OIDC ni esos roles.
+
+Los nuevos archivos `github_oidc.tf` y `github_oidc_outputs.tf` definen el provider, rol plan y roles apply por environment. Variables de entrada: `state_bucket_name` (reutiliza el bucket ya elegido) y `aws_region` (default `us-east-1`); owner/repo y subjects son valores fijos intencionalmente. Los outputs IAM se copian a las Actions Variables descritas arriba. El bootstrap conserva state local y no lo aplica el workflow GitHub.
+
+Después del apply inicial, obtener los valores así: `terraform -chdir=infra/aws/terraform/bootstrap output -raw github_terraform_plan_role_arn` → repository variable `AWS_TERRAFORM_PLAN_ROLE_ARN`; `terraform -chdir=infra/aws/terraform/bootstrap output -json github_terraform_apply_role_arns` → variable `AWS_TERRAFORM_ROLE_ARN` en el environment homónimo. `state_bucket_name` y `aws_region` deben coincidir con `AWS_TF_STATE_BUCKET` y `AWS_REGION` del workflow.
+
+Ver [GITHUB_OIDC.md](../GITHUB_OIDC.md) para issuer, audience, subjects exactos, permisos de state/lockfile, scope de policies y pasos de configuración y verificación.

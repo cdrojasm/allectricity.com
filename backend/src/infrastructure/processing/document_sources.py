@@ -12,6 +12,7 @@ import csv
 import io
 import json
 import os
+from functools import lru_cache
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -26,6 +27,14 @@ MIN_PAGE_TEXT = 20
 
 class OCRUnavailable(RuntimeError):
     """El servicio OCR no respondió; la tarea puede reintentarse."""
+
+
+@lru_cache(maxsize=1)
+def _textract_ocr():
+    """Reutiliza el cliente boto3 entre invocaciones calientes de Lambda."""
+    from src.infrastructure.processing.textract_ocr import TextractImageOCR
+
+    return TextractImageOCR()
 
 
 class _Builder:
@@ -72,6 +81,17 @@ def _column_letter(index: int) -> str:
 
 
 def ocr_image(data: bytes) -> dict:
+    backend = os.getenv("OCR_BACKEND", "service").strip().lower()
+    if backend == "textract":
+        from src.infrastructure.processing.textract_ocr import TextractOCRUnavailable
+
+        try:
+            return _textract_ocr().recognize(data)
+        except TextractOCRUnavailable as exc:
+            raise OCRUnavailable("No se pudo contactar Textract") from exc
+    if backend not in {"service", "http", "local"}:
+        raise RuntimeError("OCR_BACKEND debe ser 'service' o 'textract'")
+
     endpoint = os.getenv("OCR_SERVICE_URL", "http://ocr:8080").rstrip("/") + "/v1/ocr"
     headers = {"Content-Type": "application/json"}
     if os.getenv("OCR_INTERNAL_API_TOKEN"):
