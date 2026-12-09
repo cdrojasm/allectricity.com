@@ -6,7 +6,7 @@ El workflow es `.github/workflows/aws-terraform-deploy.yml`: admite `workflow_di
 
 ## 1. Proveedor OIDC de IAM
 
-El bootstrap de `infra/aws/terraform/bootstrap` crea el proveedor OpenID Connect y los tres roles descritos aquí. El bootstrap se ejecuta por una persona autenticada mediante la federación humana ya configurada; no confundir ese inicio de sesión con el token de workload de GitHub Actions. En la cuenta AWS `240246764625`, el setup aún está pendiente de plan y apply.
+El bootstrap de `infra/aws/terraform/bootstrap` declara el proveedor OpenID Connect y los tres roles descritos aquí. El bucket, el provider y los roles ya existen en la cuenta AWS `240246764625`; una inspección de solo lectura confirmó sus configuraciones. Las trust policies actuales se alinearon con los subjects inmutables de GitHub para destrabar OIDC. Aún falta importar esos recursos al state local del bootstrap antes de administrar sus cambios con Terraform. El bootstrap se ejecuta por una persona autenticada mediante la federación humana ya configurada; no confundir ese inicio de sesión con el token de workload de GitHub Actions.
 
 - **Provider URL / issuer:** `https://token.actions.githubusercontent.com`
 - **Audience / client ID:** `sts.amazonaws.com`
@@ -95,4 +95,4 @@ El plan binario debe tratarse como sensible porque puede contener valores de con
 
 ## Estado observado de la cuenta durante esta migración
 
-La consulta IAM de solo lectura del 8 de diciembre de 2026 encontró la cuenta `240246764625` sin proveedores IAM OIDC ni roles de GitHub Actions/Terraform. El código bootstrap ahora define esos recursos; siguen pendientes de plan, revisión y apply. El workflow no funcionará hasta completar bootstrap y configurar las variables indicadas.
+La inspección de solo lectura del 9 de diciembre de 2026 confirmó que el bucket de state, el proveedor OIDC y los roles plan/apply existen y que sus policies coinciden con la configuración, salvo los subjects, que ahora usan el formato inmutable. El state local del bootstrap todavía debe importar los recursos existentes. El workflow de plan ya asume el rol OIDC; su acceso al archivo `.tflock` sigue pendiente de la excepción `s3:PutObject`/`s3:DeleteObject` en el SCP de `us-east-1`.

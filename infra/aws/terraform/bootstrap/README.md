@@ -1,6 +1,6 @@
 # Bootstrap del state Terraform
 
-Esta configuración se aplica una sola vez con un state local temporal que no se versiona. El bucket no se destruye (`prevent_destroy`), queda privado, versionado y cifrado.
+Esta configuración se administra con un state local temporal que no se versiona. El bucket no se destruye (`prevent_destroy`), queda privado, versionado y cifrado. En la cuenta objetivo ya existen el bucket, el provider OIDC y los roles; no ejecutes `apply` desde un state vacío. Primero importa los recursos existentes y revisa el plan.
 
 1. Copiar `terraform.tfvars.example` a `terraform.tfvars` (se crea al empezar la implementación) y poner el nombre globalmente único elegido para el bucket.
 2. Ejecutar `terraform init`, `terraform plan` y `terraform apply` con un perfil AWS local del owner.
@@ -16,7 +16,7 @@ En `cdrojasm/allectricity.com`, configura **Actions → Variables** (no Secrets 
 - Repository variables: `AWS_TF_STATE_BUCKET` (nombre del bucket bootstrap), `AWS_REGION` (`us-east-1`), `AURORA_ENGINE_VERSION` (`17.11`) y `AWS_TERRAFORM_PLAN_ROLE_ARN` (rol de solo plan, restringido a `refs/heads/main`).
 - Environment variables para cada environment `staging` y `production`: `AWS_TERRAFORM_ROLE_ARN` (rol apply de ese entorno). Configura aprobación requerida para `production`.
 
-El workflow requiere un proveedor IAM OIDC para `token.actions.githubusercontent.com` y roles de plan/apply. El inicio de sesión humano federado (por ejemplo Google mediante IAM Identity Center/SAML) no crea esos roles ni autentica GitHub Actions. La cuenta inspeccionada todavía no tiene el proveedor GitHub OIDC ni esos roles.
+El workflow requiere un proveedor IAM OIDC para `token.actions.githubusercontent.com` y roles de plan/apply. El inicio de sesión humano federado (por ejemplo Google mediante IAM Identity Center/SAML) no crea esos roles ni autentica GitHub Actions. Esos recursos ya existen y fueron inspeccionados; el state temporal del bootstrap debe adoptarlos antes de usarlos para cambios futuros.
 
 Los archivos `github_oidc.tf` y `github_oidc_outputs.tf` definen el provider, rol plan y roles apply por environment. Variables de entrada: `state_bucket_name` (reutiliza el bucket ya elegido) y `aws_region` (default `us-east-1`). La trust usa los subjects inmutables confirmados por GitHub para este repo: `repo:cdrojasm@52473654/allectricity.com@1467197076:ref:refs/heads/main` para plan y `repo:cdrojasm@52473654/allectricity.com@1467197076:environment:{staging|production}` para apply. Una precondición Terraform valida que esos valores no cambien inadvertidamente. Los outputs IAM se copian a las Actions Variables descritas arriba. El bootstrap conserva state local y no lo aplica el workflow GitHub.
 
