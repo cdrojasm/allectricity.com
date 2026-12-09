@@ -1,18 +1,11 @@
-# Deploys to Railway production only what changed, and only after `ci` passed on main.
-#  - Automatic: when `ci` finishes successfully on main. The services come from the files changed since the last
-#    successful deploy (tag `deployed/production`), mapped by deploy/railway/changed_services.py. A failed deploy
-#    leaves the tag where it was, so its changes go out with the next one. `[deploy: api frontend]` (or
-#    `[deploy: all]`) in any commit message of that range adds those services; a label never removes any.
-#  - Manual (Actions → deploy → Run workflow): empty = by changes, "all" = every code service, or a list
+# Railway automatic deployments are paused during the AWS migration. The existing production deployment remains
+# available for manual rollback/recovery through Actions → deploy → Run workflow.
+# Manual: empty = by changes, "all" = every code service, or a list
 #    ("api frontend").
 # Needs the repository secret RAILWAY_TOKEN: a Railway *project* token for the production environment.
 name: deploy
 
 on:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       services:
@@ -29,13 +22,12 @@ permissions:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: production
     env:
       RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-      HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      HEAD_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
