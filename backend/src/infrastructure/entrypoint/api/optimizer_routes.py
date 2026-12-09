@@ -26,6 +26,7 @@ from src.infrastructure.entrypoint.api.constraint_profile_routes import (
 )
 from src.infrastructure.entrypoint.api.schemas import PotentialCalculationRequest
 from src.infrastructure.jobs.dispatcher import dispatch_task
+from src.infrastructure.entrypoint.worker.tasks import calculate_artifact_potential  # noqa: F401
 from src.infrastructure.persistence.constraint_profile_repository import ConstraintProfileRepository
 from src.infrastructure.persistence.material_catalog_repository import MaterialCatalogRepository
 from src.infrastructure.persistence.optimizer_run_repository import OptimizerRunRepository

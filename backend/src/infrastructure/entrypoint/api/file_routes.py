@@ -48,13 +48,13 @@ async def minio_object_event(
     authorization: str | None = Header(default=None),
 ):
     """Accept MinIO bucket notifications and enqueue matching quarantine uploads."""
-    if storage_client().uses_async_malware_scan:
-        raise HTTPException(404, "MinIO notifications are disabled for S3 storage")
     expected = os.getenv("MINIO_WEBHOOK_AUTH_TOKEN", "")
     # MinIO sends "Bearer <token>" unless the configured token contains a space.
     provided = (authorization or "").removeprefix("Bearer ")
     if not expected or not webhook_replay.constant_time_equals(provided, expected):
         raise HTTPException(401, "Invalid MinIO notification credentials")
+    if storage_client().uses_async_malware_scan:
+        raise HTTPException(404, "MinIO notifications are disabled for S3 storage")
     queued = 0
     for record in payload.get("Records", []):
         bucket = record.get("s3", {}).get("bucket", {}).get("name")

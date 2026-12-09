@@ -5,7 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from src.application.use_cases.agent_runs import AgentRuns, message_order, now_ms
 from src.domain.agent.run import TERMINAL
-from src.infrastructure.jobs.dispatcher import dispatch_task, revoke_task
+from src.infrastructure.entrypoint.worker.tasks import enqueue_agent_step
+from src.infrastructure.jobs.dispatcher import revoke_task
 from src.infrastructure.security.middleware import require
 
 router = APIRouter(prefix="/api/v1", tags=["chat"])
@@ -21,7 +22,7 @@ def owned_project(db, project_id, actor):
 def queue_run_step(store, run_id: str) -> None:
     """Enqueue the next agent step after commit; a broker failure closes the run."""
     try:
-        dispatch_task("spat.agent_run_step", run_id, task_id=f"{run_id}:{uuid4().hex[:12]}")
+        enqueue_agent_step(run_id)
     except Exception as exc:
         AgentRuns(store).fail(run_id, f"Unable to queue agent step: {exc}")
         raise HTTPException(503, "Unable to queue the agent") from exc

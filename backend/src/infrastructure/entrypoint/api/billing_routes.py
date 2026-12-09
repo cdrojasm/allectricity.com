@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from src.infrastructure.billing import mercadopago
 from src.infrastructure.security import webhook_replay
 from src.infrastructure.jobs.dispatcher import dispatch_task
+from src.infrastructure.entrypoint.worker.tasks import process_mercadopago_event  # noqa: F401
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/billing", tags=["billing"])

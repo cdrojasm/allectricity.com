@@ -19,6 +19,7 @@ from src.domain.identity import ServiceError
 from src.infrastructure.billing import mercadopago, plans
 from src.infrastructure.billing.subscriptions import Subscriptions
 from src.infrastructure.jobs.dispatcher import dispatch_task
+from src.infrastructure.entrypoint.worker.tasks import create_mercadopago_subscription  # noqa: F401
 from src.infrastructure.security.providers import FernetMessages
 from src.infrastructure.security.middleware import require
 
