@@ -6,7 +6,7 @@ El workflow es `.github/workflows/aws-terraform-deploy.yml`: admite `workflow_di
 
 ## 1. Proveedor OIDC de IAM
 
-El bootstrap de `infra/aws/terraform/bootstrap` crea el proveedor OpenID Connect y los tres roles descritos aquí. El bootstrap se ejecuta por una persona autenticada mediante la federación humana ya configurada; no confundir ese inicio de sesión con el token de workload de GitHub Actions. En la cuenta AWS `240246764625`, el setup aún está pendiente de plan y apply.
+El bootstrap de `infra/aws/terraform/bootstrap` declara el proveedor OpenID Connect y los tres roles descritos aquí. El bucket, el provider y los roles ya existen en la cuenta AWS `240246764625`; una inspección de solo lectura confirmó sus configuraciones. Las trust policies actuales se alinearon con los subjects inmutables de GitHub para destrabar OIDC. Aún falta importar esos recursos al state local del bootstrap antes de administrar sus cambios con Terraform. El bootstrap se ejecuta por una persona autenticada mediante la federación humana ya configurada; no confundir ese inicio de sesión con el token de workload de GitHub Actions.
 
 - **Provider URL / issuer:** `https://token.actions.githubusercontent.com`
 - **Audience / client ID:** `sts.amazonaws.com`
@@ -22,10 +22,10 @@ token.actions.githubusercontent.com:aud = sts.amazonaws.com
 token.actions.githubusercontent.com:sub = <subject específico indicado abajo>
 ```
 
-Para el subject clásico de este repositorio, el rol de plan acepta solo:
+Este repositorio tiene habilitados los **immutable subject claims**. GitHub confirmó el prefijo exacto `repo:cdrojasm@52473654/allectricity.com@1467197076`; no se deben usar los subjects clásicos ni wildcards. El rol de plan acepta solo:
 
 ```text
-repo:cdrojasm/allectricity.com:ref:refs/heads/main
+repo:cdrojasm@52473654/allectricity.com@1467197076:ref:refs/heads/main
 ```
 
 El workflow impide despachos desde otras ramas y el job de plan no usa un GitHub Environment. Por eso su subject está ligado a la rama `main`.
@@ -33,21 +33,13 @@ El workflow impide despachos desde otras ramas y el job de plan no usa un GitHub
 El workflow de apply sí usa `environment: staging` o `environment: production`. Crear un rol por environment y aceptar un solo subject en cada trust:
 
 ```text
-repo:cdrojasm/allectricity.com:environment:staging
-repo:cdrojasm/allectricity.com:environment:production
+repo:cdrojasm@52473654/allectricity.com@1467197076:environment:staging
+repo:cdrojasm@52473654/allectricity.com@1467197076:environment:production
 ```
 
 El subject de environment no incluye la rama. En **GitHub → Settings → Environments**, restringir ambos environments a la rama `main`; configurar reviewers requeridos para `production`. El guard del workflow es una segunda barrera, no reemplaza esa regla del lado de GitHub.
 
-GitHub ha desplegado subjects inmutables con IDs numéricos para repositorios nuevos y repos que optaron por esa modalidad. Si `cdrojasm/allectricity.com` la tiene activada, los subjects contienen también los IDs del owner y del repositorio, por ejemplo:
-
-```text
-repo:cdrojasm@<OWNER_ID>/allectricity.com@<REPO_ID>:ref:refs/heads/main
-repo:cdrojasm@<OWNER_ID>/allectricity.com@<REPO_ID>:environment:staging
-repo:cdrojasm@<OWNER_ID>/allectricity.com@<REPO_ID>:environment:production
-```
-
-Confirmar el formato efectivo en la configuración OIDC del repositorio antes de guardar trusts. No usar `StringLike` con `*` sobre repo, rama o environment. GitHub documenta los formatos y la personalización del claim [`sub`](https://docs.github.com/en/actions/reference/security/oidc).
+El bootstrap deriva los tres subjects de ese prefijo y contiene una precondición Terraform que falla el plan si los IDs, la rama de plan o los environments dejan de coincidir con estos valores exactos. No usar `StringLike` con `*` sobre repo, rama o environment. GitHub documenta los formatos y la personalización del claim [`sub`](https://docs.github.com/en/actions/reference/security/oidc).
 
 ## 3. Roles y permisos
 
@@ -85,9 +77,9 @@ Crear los siguientes **Actions Variables**, no Secrets. No contienen credenciale
 | Repository | `AWS_TF_STATE_BUCKET` | Nombre exacto del bucket de state creado por bootstrap |
 | Repository | `AWS_REGION` | Región AWS, actualmente `us-east-1` |
 | Repository | `AURORA_ENGINE_VERSION` | Versión Aurora PostgreSQL compatible con la región y configuración |
-| Repository | `AWS_TERRAFORM_PLAN_ROLE_ARN` | ARN del rol de plan, trust al subject `ref:refs/heads/main` |
-| Environment `staging` | `AWS_TERRAFORM_ROLE_ARN` | ARN del rol apply de staging |
-| Environment `production` | `AWS_TERRAFORM_ROLE_ARN` | ARN del rol apply de producción |
+| Repository | `AWS_TERRAFORM_PLAN_ROLE_ARN` | ARN del rol de plan, trust al subject inmutable `repo:cdrojasm@52473654/allectricity.com@1467197076:ref:refs/heads/main` |
+| Environment `staging` | `AWS_TERRAFORM_ROLE_ARN` | ARN del rol apply; trust al subject inmutable `repo:cdrojasm@52473654/allectricity.com@1467197076:environment:staging` |
+| Environment `production` | `AWS_TERRAFORM_ROLE_ARN` | ARN del rol apply; trust al subject inmutable `repo:cdrojasm@52473654/allectricity.com@1467197076:environment:production` |
 
 El job `plan` no declara environment: por eso sus cuatro variables tienen que ser de **repository scope** (u organization scope), como se listan arriba. Los dos roles de apply sí se resuelven desde el environment dinámico seleccionado por el workflow.
 
@@ -103,4 +95,4 @@ El plan binario debe tratarse como sensible porque puede contener valores de con
 
 ## Estado observado de la cuenta durante esta migración
 
-La consulta IAM de solo lectura del 8 de diciembre de 2026 encontró la cuenta `240246764625` sin proveedores IAM OIDC ni roles de GitHub Actions/Terraform. El código bootstrap ahora define esos recursos; siguen pendientes de plan, revisión y apply. El workflow no funcionará hasta completar bootstrap y configurar las variables indicadas.
+La inspección de solo lectura del 9 de diciembre de 2026 confirmó que el bucket de state, el proveedor OIDC y los roles plan/apply existen y que sus policies coinciden con la configuración, salvo los subjects, que ahora usan el formato inmutable. El state local del bootstrap todavía debe importar los recursos existentes. El workflow de plan ya asume el rol OIDC; su acceso al archivo `.tflock` sigue pendiente de la excepción `s3:PutObject`/`s3:DeleteObject` en el SCP de `us-east-1`.
