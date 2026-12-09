@@ -30,7 +30,7 @@ security-runtime-inventory:
 
 PYTHON_LOCK_IMAGE ?= ghcr.io/astral-sh/uv:python3.12-bookworm-slim@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58
 python-lock:
-	docker run --rm -v "$(CURDIR)/dependencies:/workspace" -w /workspace $(PYTHON_LOCK_IMAGE) sh -c 'mkdir -p requirements && uv lock && uv export --locked --no-dev --no-emit-project --extra api --extra agent --extra billing --extra parsers -o requirements/api.txt && uv export --locked --no-dev --no-emit-project --extra api --extra documents --extra billing --extra dev -o requirements/tests.txt && uv export --locked --no-dev --no-emit-project --extra agent -o requirements/agent.txt && uv export --locked --no-dev --no-emit-project --extra documents -o requirements/documents.txt && uv export --locked --no-dev --no-emit-project -o requirements/calculations.txt && uv export --locked --no-dev --no-emit-project --extra billing -o requirements/mail.txt && uv export --locked --no-dev --no-emit-project --extra render -o requirements/render.txt && uv export --locked --no-dev --no-emit-project --extra ocr -o requirements/ocr.txt'
+	docker run --rm -v "$(CURDIR)/dependencies:/workspace" -w /workspace $(PYTHON_LOCK_IMAGE) sh -c 'mkdir -p requirements && uv lock && uv export --locked --no-dev --no-emit-project --extra api --extra agent --extra billing --extra parsers -o requirements/api.txt && uv export --locked --no-dev --no-emit-project --extra api --extra documents --extra billing --extra dev -o requirements/tests.txt && uv export --locked --no-dev --no-emit-project --extra agent -o requirements/agent.txt && uv export --locked --no-dev --no-emit-project --extra documents -o requirements/documents.txt && uv export --locked --no-dev --no-emit-project -o requirements/calculations.txt && uv export --locked --no-dev --no-emit-project --extra billing -o requirements/mail.txt && uv export --locked --no-dev --no-emit-project --extra render -o requirements/render.txt && uv export --locked --no-dev --no-emit-project --extra ocr -o requirements/ocr.txt && uv export --locked --no-dev --no-emit-project --extra api --extra agent --extra documents --extra billing --extra parsers --extra render --extra aws -o requirements/aws-worker.txt'
 
 OPT_BENCH_OUT ?= /tmp/optimizer-benchmark.json
 optimizer-benchmark: potential-engine
@@ -68,11 +68,26 @@ help:
 	  '  templates      Regenerate the soil-resistivity templates seeded into MinIO' \
 	  '  sync-prompts   Publish prompt seeds as new Phoenix versions tagged staging' \
 	  '  phoenix-openrouter OpenRouter provider + every model with prices in Phoenix' \
-	  '  eval-extraction Evaluate document extraction against the gold set (ARGS=...)'
+	  '  eval-extraction Evaluate document extraction against the gold set (ARGS=...)' \
+	  '  terraform-fmt   Format Terraform files under infra/aws/terraform' \
+	  '  terraform-validate Validate the AWS Terraform root and state bootstrap without using remote state'
 
 .PHONY: local-up local-down local-build test lint
 
 .PHONY: frontend-build frontend-up frontend-down potential-engine potential-engine-profile free-geometry-benchmark optimizer-benchmark security-inventory security-rescan security-runtime-inventory security-lock-inventory python-lock
+
+TF_ROOT ?= infra/aws/terraform
+terraform-fmt:
+	terraform -chdir=$(TF_ROOT) fmt -recursive
+
+terraform-validate:
+	terraform -chdir=$(TF_ROOT) fmt -check -recursive
+	terraform -chdir=$(TF_ROOT) init -backend=false -input=false
+	terraform -chdir=$(TF_ROOT) validate -no-color
+	terraform -chdir=$(TF_ROOT)/bootstrap init -backend=false -input=false
+	terraform -chdir=$(TF_ROOT)/bootstrap validate -no-color
+
+.PHONY: terraform-fmt terraform-validate
 potential-engine:
 	mkdir -p services/potential_engine/build
 	g++ -std=c++17 -O3 -Wall -Wextra -Wpedantic services/potential_engine/src/main.cpp -o services/potential_engine/build/spat-potential-engine

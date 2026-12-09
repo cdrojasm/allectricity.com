@@ -1,0 +1,6 @@
+environment            = "staging"
+aws_region              = "us-east-1"
+aurora_engine_version   = "17.11"
+aurora_min_capacity     = 0
+aurora_max_capacity     = 2
+monthly_budget_usd      = 25

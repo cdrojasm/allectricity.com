@@ -1,0 +1,29 @@
+# AWS Lambda SQS consumer image. Build from the repository root:
+# docker build -f deploy/aws/lambda/Dockerfile.worker -t spat-sqs-worker .
+FROM public.ecr.aws/lambda/python:3.12 AS potential-builder
+RUN dnf install -y gcc-c++ \
+    && dnf clean all
+COPY services/potential_engine/src/main.cpp /tmp/main.cpp
+RUN g++ -std=c++17 -O3 -Wall -Wextra -Wpedantic /tmp/main.cpp -o /spat-potential-engine \
+    && strip --strip-unneeded /spat-potential-engine
+
+FROM public.ecr.aws/lambda/python:3.12
+
+WORKDIR ${LAMBDA_TASK_ROOT}
+
+COPY dependencies/pyproject.toml ./
+COPY dependencies/requirements/aws-worker.txt ./requirements.lock
+RUN mkdir src && touch src/__init__.py \
+    && pip install --no-cache-dir --require-hashes -r requirements.lock \
+    && rm -rf src build ./*.egg-info
+
+COPY backend/src ./src
+COPY backend/migrations ./migrations
+COPY backend/alembic.ini ./alembic.ini
+COPY prompts ./prompts
+COPY --from=potential-builder /spat-potential-engine /usr/local/bin/spat-potential-engine
+ENV SPAT_POTENTIAL_ENGINE=/usr/local/bin/spat-potential-engine
+
+RUN pip install --no-cache-dir --no-deps . && rm -rf build ./*.egg-info
+
+CMD ["src.infrastructure.entrypoint.aws.sqs_worker.lambda_handler"]

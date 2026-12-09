@@ -1,0 +1,167 @@
+name: aws-terraform-deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: AWS environment to plan/apply
+        type: choice
+        required: true
+        options: [staging, production]
+      apply:
+        description: Apply the exact plan after environment approval
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aws-terraform-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Require main branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Reject dispatches from other branches
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "This workflow may only run from main (selected ref: $GITHUB_REF)." >&2
+            exit 1
+          fi
+
+  plan:
+    name: Plan ${{ inputs.environment }}
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      TF_STATE_BUCKET: ${{ vars.AWS_TF_STATE_BUCKET }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AURORA_ENGINE_VERSION: ${{ vars.AURORA_ENGINE_VERSION }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false
+
+      - name: Require plan configuration
+        env:
+          AWS_PLAN_ROLE_ARN: ${{ vars.AWS_TERRAFORM_PLAN_ROLE_ARN }}
+        run: |
+          test -n "$TF_STATE_BUCKET" || { echo "AWS_TF_STATE_BUCKET is not configured"; exit 2; }
+          test -n "$AWS_REGION" || { echo "AWS_REGION is not configured"; exit 2; }
+          test -n "$AURORA_ENGINE_VERSION" || { echo "AURORA_ENGINE_VERSION is not configured"; exit 2; }
+          test -n "$AWS_PLAN_ROLE_ARN" || { echo "AWS_TERRAFORM_PLAN_ROLE_ARN is not configured"; exit 2; }
+
+      - name: Configure read-only AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_TERRAFORM_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-tf-plan-${{ github.run_id }}
+
+      - name: Initialize remote state
+        env:
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          terraform -chdir=infra/aws/terraform init -input=false \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="key=allectricity/$DEPLOY_ENVIRONMENT/terraform.tfstate" \
+            -backend-config="region=$AWS_REGION" \
+            -backend-config="encrypt=true" \
+            -backend-config="use_lockfile=true"
+
+      - name: Create reviewed plan
+        env:
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          terraform -chdir=infra/aws/terraform plan -input=false -no-color \
+            -var-file="$DEPLOY_ENVIRONMENT.tfvars.example" \
+            -var="environment=$DEPLOY_ENVIRONMENT" \
+            -var="aws_region=$AWS_REGION" \
+            -var="aurora_engine_version=$AURORA_ENGINE_VERSION" \
+            -out=tfplan
+          terraform -chdir=infra/aws/terraform show -no-color tfplan > "$RUNNER_TEMP/aws-terraform-plan.txt"
+
+      - name: Publish plan summary
+        run: |
+          echo '### AWS Terraform plan (${{ inputs.environment }})' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Check resource replacements/deletions and cost-impacting resources before dispatching Apply.' >> "$GITHUB_STEP_SUMMARY"
+          sed -n '1,240p' "$RUNNER_TEMP/aws-terraform-plan.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preserve the exact plan for optional approval
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-plan-${{ inputs.environment }}-${{ github.run_id }}
+          path: infra/aws/terraform/tfplan
+          if-no-files-found: error
+          retention-days: 1
+
+  apply:
+    name: Apply ${{ inputs.environment }} plan
+    if: inputs.apply
+    needs: [guard, plan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      TF_STATE_BUCKET: ${{ vars.AWS_TF_STATE_BUCKET }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false
+
+      - name: Require apply role configuration
+        env:
+          AWS_TERRAFORM_ROLE_ARN: ${{ vars.AWS_TERRAFORM_ROLE_ARN }}
+        run: |
+          test -n "$AWS_TERRAFORM_ROLE_ARN" || { echo "AWS_TERRAFORM_ROLE_ARN is not configured"; exit 2; }
+
+      - name: Configure apply AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_TERRAFORM_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-tf-apply-${{ github.run_id }}
+
+      - name: Initialize remote state
+        env:
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          terraform -chdir=infra/aws/terraform init -input=false \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="key=allectricity/$DEPLOY_ENVIRONMENT/terraform.tfstate" \
+            -backend-config="region=$AWS_REGION" \
+            -backend-config="encrypt=true" \
+            -backend-config="use_lockfile=true"
+
+      - name: Download reviewed plan
+        uses: actions/download-artifact@v4
+        with:
+          name: terraform-plan-${{ inputs.environment }}-${{ github.run_id }}
+          path: infra/aws/terraform
+
+      - name: Apply exact plan
+        run: terraform -chdir=infra/aws/terraform apply -input=false -no-color tfplan
