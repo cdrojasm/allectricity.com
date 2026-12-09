@@ -1,0 +1,23 @@
+# AWS Lambda HTTP API image. Build from the repository root:
+# docker build -f deploy/aws/lambda/Dockerfile.api -t allectricity-api .
+FROM public.ecr.aws/lambda/python:3.12
+
+RUN dnf install -y file-libs \
+    && dnf clean all
+
+WORKDIR ${LAMBDA_TASK_ROOT}
+
+COPY dependencies/pyproject.toml ./
+COPY dependencies/requirements/aws-api.txt ./requirements.lock
+RUN mkdir src && touch src/__init__.py \
+    && pip install --no-cache-dir --require-hashes -r requirements.lock \
+    && rm -rf src build ./*.egg-info
+
+COPY backend/src ./src
+COPY backend/migrations ./migrations
+COPY backend/alembic.ini ./alembic.ini
+COPY prompts ./prompts
+
+RUN pip install --no-cache-dir --no-deps . && rm -rf build ./*.egg-info
+
+CMD ["src.infrastructure.entrypoint.aws.api_handler.lambda_handler"]

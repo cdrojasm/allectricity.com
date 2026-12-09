@@ -98,7 +98,7 @@ def seed_prompt(application: str) -> PromptSnapshot:
 def _default_store():
     from src.infrastructure.persistence.identity_store import SQLIdentityStore
 
-    return SQLIdentityStore(os.environ["DATABASE_URL"])
+    return SQLIdentityStore.from_env()
 
 
 def budget_block(user_id: str | None, store=None) -> dict | None:
@@ -106,7 +106,7 @@ def budget_block(user_id: str | None, store=None) -> dict | None:
     if not user_id:
         return None
     if store is None:
-        if not os.getenv("DATABASE_URL"):
+        if not os.getenv("DATABASE_URL") and os.getenv("SPAT_RUNTIME", "local").strip().lower() != "aws":
             return None
         store = _default_store()
     try:
@@ -181,7 +181,8 @@ class UnitOfWork:
     def store(self):
         if self._store is not None:
             return self._store
-        return _default_store() if os.getenv("DATABASE_URL") else None
+        has_database = os.getenv("DATABASE_URL") or os.getenv("SPAT_RUNTIME", "local").strip().lower() == "aws"
+        return _default_store() if has_database else None
 
     # Budget -----------------------------------------------------------------------------------------
     def require_capacity(self) -> None:

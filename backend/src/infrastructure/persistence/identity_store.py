@@ -1,3 +1,4 @@
+import os
 from contextlib import contextmanager
 from sqlalchemy import create_engine, select, insert, update, delete, event
 from sqlalchemy.pool import StaticPool
@@ -51,7 +52,14 @@ class SQLRecords:
 
 
 class SQLIdentityStore:
-    def __init__(self, url):
+    def __init__(self, url=None, *, engine=None):
+        if engine is not None:
+            if url is not None:
+                raise ValueError("Pass either url or engine, not both")
+            self.engine = engine
+            return
+        if not url:
+            raise ValueError("A database URL or engine is required")
         options = {"pool_pre_ping": True}
         if url.startswith("sqlite"):
             options["connect_args"] = {"check_same_thread": False, "timeout": 30}
@@ -63,6 +71,17 @@ class SQLIdentityStore:
             @event.listens_for(self.engine, "connect")
             def sqlite_foreign_keys(connection, _):
                 connection.execute("PRAGMA foreign_keys=ON")
+
+    @classmethod
+    def from_env(cls, database_url=None):
+        runtime = os.getenv("SPAT_RUNTIME", "local").strip().lower()
+        if runtime == "aws":
+            from src.infrastructure.persistence.aws_data_api.engine import DataAPIEngine
+
+            return cls(engine=DataAPIEngine.from_env())
+        if runtime not in {"local", "test"}:
+            raise ValueError("SPAT_RUNTIME must be 'local', 'test', or 'aws'")
+        return cls(database_url or os.environ["DATABASE_URL"])
 
     @contextmanager
     def transaction(self, *, write=False):

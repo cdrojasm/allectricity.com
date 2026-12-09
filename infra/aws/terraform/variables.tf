@@ -61,3 +61,55 @@ variable "monthly_budget_usd" {
   type        = number
   default     = 25
 }
+
+variable "api_lambda_enabled" {
+  description = "Create the API Lambda and HTTP API only after the image has been published to ECR and app secrets are ready."
+  type        = bool
+  default     = false
+}
+
+variable "api_image_tag" {
+  description = "Immutable Git commit SHA tag already pushed to the API ECR repository."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.api_image_tag == "" || can(regex("^[0-9a-f]{7,40}$", var.api_image_tag))
+    error_message = "api_image_tag must be empty or a short/full lowercase Git commit SHA."
+  }
+}
+
+variable "api_lambda_handler" {
+  description = "Python handler module configured in the API Lambda container image."
+  type        = string
+  default     = "src.infrastructure.entrypoint.aws.api_handler.lambda_handler"
+}
+
+variable "api_app_secrets_arn" {
+  description = "Secrets Manager secret containing the application's required runtime secrets as JSON."
+  type        = string
+  default     = ""
+}
+
+variable "api_lambda_runtime_policy_arn" {
+  description = "Reviewed, resource-scoped runtime permissions policy ARN; required before enabling the API Lambda."
+  type        = string
+  default     = ""
+}
+
+variable "api_allowed_origins" {
+  description = "Browser origins allowed by API Gateway CORS."
+  type        = list(string)
+  default     = ["https://allectricity.com", "https://www.allectricity.com"]
+}
+
+variable "api_throttle_rate" {
+  description = "Default API Gateway HTTP API steady-state request limit."
+  type        = number
+  default     = 10
+}
+
+variable "api_throttle_burst" {
+  description = "Default API Gateway HTTP API burst request limit."
+  type        = number
+  default     = 20
+}

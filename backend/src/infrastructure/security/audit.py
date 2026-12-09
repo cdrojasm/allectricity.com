@@ -116,5 +116,5 @@ def purge(store, retention_days=180, now=None):
 def purge_cli():
     from src.infrastructure.persistence.identity_store import SQLIdentityStore
 
-    store = SQLIdentityStore(os.environ["DATABASE_URL"])
+    store = SQLIdentityStore.from_env()
     print(json.dumps(purge(store, int(os.getenv("SPAT_AUDIT_RETENTION_DAYS", "180")))))

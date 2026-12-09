@@ -57,8 +57,9 @@ class Settings:
 
     @classmethod
     def from_env(cls):
+        runtime = os.getenv("SPAT_RUNTIME", "local").strip().lower()
         return cls(
-            database_url=os.environ["DATABASE_URL"],
+            database_url=os.getenv("DATABASE_URL", "") if runtime == "aws" else os.environ["DATABASE_URL"],
             jwt_secret=os.environ["AUTH_JWT_SECRET"],
             mail_key=os.environ["AUTH_MAIL_ENCRYPTION_KEY"],
             issuer=os.getenv("AUTH_JWT_ISSUER", "spat-api"),

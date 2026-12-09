@@ -50,16 +50,27 @@ def setup(service: str) -> bool:
         return _state["enabled"]
 
 
-def flush():
-    """Send what is queued; called on shutdown."""
+def flush_pending():
+    """Send queued events without shutting down the client (safe between Lambda invocations)."""
     client = _state.get("client")
     if client is None:
         return
     try:
         client.flush()
+    except Exception:
+        logger.debug("Could not flush pending PostHog events", exc_info=True)
+
+
+def flush():
+    """Send queued events and close the client at process shutdown."""
+    client = _state.get("client")
+    if client is None:
+        return
+    flush_pending()
+    try:
         client.shutdown()
     except Exception:
-        logger.debug("Could not flush PostHog", exc_info=True)
+        logger.debug("Could not shut down PostHog", exc_info=True)
 
 
 def current_trace_id() -> str | None:

@@ -28,3 +28,22 @@ module "queues" {
   name        = local.name
   environment = var.environment
 }
+
+module "api" {
+  source              = "./modules/api"
+  name                = local.name
+  environment         = var.environment
+  enabled             = var.api_lambda_enabled
+  image_tag           = var.api_image_tag
+  handler             = var.api_lambda_handler
+  cluster_arn         = module.data.cluster_arn
+  database_name       = module.data.database_name
+  database_secret_arn = module.data.master_user_secret_arn
+  buckets             = module.storage.bucket_names
+  queue_urls          = module.queues.queue_urls
+  app_secrets_arn     = var.api_app_secrets_arn
+  runtime_policy_arn  = var.api_lambda_runtime_policy_arn
+  allowed_origins     = var.api_allowed_origins
+  throttle_rate       = var.api_throttle_rate
+  throttle_burst      = var.api_throttle_burst
+}

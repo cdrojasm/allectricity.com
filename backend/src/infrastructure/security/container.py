@@ -34,7 +34,7 @@ def _knowledge_graph(store):
 
 
 def build_services(settings):
-    store = SQLIdentityStore(settings.database_url)
+    store = SQLIdentityStore.from_env(settings.database_url)
     passwords = ArgonPasswords()
     identity = IdentityService(
         store,
