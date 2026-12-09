@@ -27,7 +27,7 @@ class CeleryJobDispatcher(JobDispatcher):
 
         task = celery_app.tasks.get(task_name)
         if task is None:
-            options = {"args": args, "kwargs": kwargs, "queue": queue_for(task_name, queue)}
+            options = {"args": list(args), "kwargs": kwargs, "queue": queue_for(task_name, queue)}
             if task_id:
                 options["task_id"] = task_id
             if expires is not None:
@@ -35,7 +35,7 @@ class CeleryJobDispatcher(JobDispatcher):
             return celery_app.send_task(task_name, **options)
         if task_id is None and queue is None and expires is None:
             return task.delay(*args, **kwargs)
-        options = {"args": args}
+        options = {"args": list(args)}
         if kwargs:
             options["kwargs"] = kwargs
         if task_id is not None:

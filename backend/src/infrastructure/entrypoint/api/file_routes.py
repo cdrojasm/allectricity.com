@@ -53,7 +53,7 @@ async def minio_object_event(
     provided = (authorization or "").removeprefix("Bearer ")
     if not expected or not webhook_replay.constant_time_equals(provided, expected):
         raise HTTPException(401, "Invalid MinIO notification credentials")
-    if storage_client().uses_async_malware_scan:
+    if os.getenv("SPAT_STORAGE_BACKEND", "minio").strip().lower() == "s3":
         raise HTTPException(404, "MinIO notifications are disabled for S3 storage")
     queued = 0
     for record in payload.get("Records", []):

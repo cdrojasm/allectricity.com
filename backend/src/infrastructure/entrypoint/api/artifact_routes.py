@@ -20,6 +20,7 @@ from src.domain.spat import soil_materials
 from src.infrastructure.calculations.conductor_thermal_profiles import thermal_profile_catalog
 from src.application.use_cases.agent_runs import AgentRuns
 from src.infrastructure.jobs.dispatcher import dispatch_task
+from src.infrastructure.entrypoint.worker.tasks import enqueue_agent_step
 from src.infrastructure.security.middleware import require
 from src.infrastructure.entrypoint.api.file_routes import storage_client
 from src.infrastructure.processing.measurement_tables import XLSX_MIME
@@ -533,7 +534,7 @@ def cancel_potential_calculation(project_id: str, artifact_id: str, calculation_
     run_id = AgentRuns(request.app.state.services.store).calculation_finished(calculation_id)
     if run_id:
         try:
-            dispatch_task("spat.agent_run_step", run_id, task_id=f"{run_id}:{uuid4().hex[:12]}")
+            enqueue_agent_step(run_id)
         except Exception:
             AgentRuns(request.app.state.services.store).fail(run_id, "Unable to queue agent step after cancellation")
     return {**row, "status": "cancelled"}
