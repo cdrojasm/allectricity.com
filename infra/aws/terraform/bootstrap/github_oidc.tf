@@ -10,11 +10,15 @@ locals {
   # This repository has immutable OIDC subjects enabled. Keep both numeric IDs
   # pinned so renames or repository transfers cannot broaden the trust.
   github_oidc_subject_prefix = "repo:cdrojasm@${local.github_owner_id}/allectricity.com@${local.github_repository_id}"
-  github_plan_subject        = "${local.github_oidc_subject_prefix}:ref:refs/heads/main"
   environments               = toset(["staging", "production"])
-  state_keys                 = ["allectricity/staging/terraform.tfstate", "allectricity/production/terraform.tfstate"]
-  app_bucket_suffixes        = toset(["quarantine", "documents", "designs", "templates", "prompts", "traces"])
-  queue_names                = toset(["documents", "agent", "calculations", "optimizer", "mail", "billing", "render", "outbox", "default"])
+  github_plan_subject        = "${local.github_oidc_subject_prefix}:ref:refs/heads/main"
+  github_plan_subjects = concat(
+    [local.github_plan_subject],
+    [for environment in local.environments : "${local.github_oidc_subject_prefix}:environment:${environment}"]
+  )
+  state_keys          = ["allectricity/staging/terraform.tfstate", "allectricity/production/terraform.tfstate"]
+  app_bucket_suffixes = toset(["quarantine", "documents", "designs", "templates", "prompts", "traces"])
+  queue_names         = toset(["documents", "agent", "calculations", "optimizer", "mail", "billing", "render", "outbox", "default"])
 
   state_object_arns = [for key in local.state_keys : "${aws_s3_bucket.terraform_state.arn}/${key}"]
   state_lock_arns   = [for key in local.state_keys : "${aws_s3_bucket.terraform_state.arn}/${key}.tflock"]
@@ -52,7 +56,8 @@ locals {
       Condition = {
         StringEquals = {
           "${local.github_oidc_host}:aud" = local.github_oidc_audience
-          "${local.github_oidc_host}:sub" = local.github_plan_subject
+          "${local.github_oidc_host}:sub" = local.github_plan_subjects
+          "${local.github_oidc_host}:ref" = "refs/heads/main"
         }
       }
     }]
@@ -343,7 +348,7 @@ resource "aws_iam_openid_connect_provider" "github" {
         for environment in local.environments :
         "${local.github_oidc_subject_prefix}:environment:${environment}" == "repo:cdrojasm@52473654/allectricity.com@1467197076:environment:${environment}"
       ])
-      error_message = "GitHub OIDC trust must use the repository's exact immutable owner/repository IDs and protected subjects."
+      error_message = "GitHub OIDC trust must use exact immutable subjects, main ref, and protected environments."
     }
   }
 }

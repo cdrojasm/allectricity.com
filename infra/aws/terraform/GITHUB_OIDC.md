@@ -15,20 +15,20 @@ El proveedor es una identidad federada para workloads, no un usuario humano ni e
 
 ## 2. Subjects que deben aceptar los roles
 
-El trust de cada rol debe aceptar únicamente `sts:AssumeRoleWithWebIdentity` desde el proveedor anterior y comparar **ambas** claims con `StringEquals`:
+El trust de cada rol debe aceptar únicamente `sts:AssumeRoleWithWebIdentity` desde el proveedor anterior y comparar las claims con `StringEquals`:
 
 ```text
 token.actions.githubusercontent.com:aud = sts.amazonaws.com
-token.actions.githubusercontent.com:sub = <subject específico indicado abajo>
+token.actions.githubusercontent.com:sub = <subject(s) específico(s) indicado(s) abajo>
 ```
 
-Este repositorio tiene habilitados los **immutable subject claims**. GitHub confirmó el prefijo exacto `repo:cdrojasm@52473654/allectricity.com@1467197076`; no se deben usar los subjects clásicos ni wildcards. El rol de plan acepta solo:
+Este repositorio tiene habilitados los **immutable subject claims**. GitHub confirmó el prefijo exacto `repo:cdrojasm@52473654/allectricity.com@1467197076`; no se deben usar los subjects clásicos ni wildcards. El rol de plan acepta el subject directo de la rama:
 
 ```text
 repo:cdrojasm@52473654/allectricity.com@1467197076:ref:refs/heads/main
 ```
 
-El workflow impide despachos desde otras ramas y el job de plan no usa un GitHub Environment. Por eso su subject está ligado a la rama `main`.
+El job de plan usa el GitHub Environment seleccionado para leer sus variables. GitHub cambia el subject cuando un job usa un environment, así que el trust del rol plan también acepta los dos subjects de environment de arriba, pero exige además `token.actions.githubusercontent.com:ref = refs/heads/main`. Esto limita el acceso a ejecuciones de `main` aunque usen variables protegidas de un environment.
 
 El workflow de apply sí usa `environment: staging` o `environment: production`. Crear un rol por environment y aceptar un solo subject en cada trust:
 
@@ -39,7 +39,7 @@ repo:cdrojasm@52473654/allectricity.com@1467197076:environment:production
 
 El subject de environment no incluye la rama. En **GitHub → Settings → Environments**, restringir ambos environments a la rama `main`; configurar reviewers requeridos para `production`. El guard del workflow es una segunda barrera, no reemplaza esa regla del lado de GitHub.
 
-El bootstrap deriva los tres subjects de ese prefijo y contiene una precondición Terraform que falla el plan si los IDs, la rama de plan o los environments dejan de coincidir con estos valores exactos. No usar `StringLike` con `*` sobre repo, rama o environment. GitHub documenta los formatos y la personalización del claim [`sub`](https://docs.github.com/en/actions/reference/security/oidc).
+El bootstrap deriva los subjects de ese prefijo y contiene una precondición Terraform que falla el plan si los IDs, la rama de plan o los environments dejan de coincidir con estos valores exactos. No usar `StringLike` con `*` sobre repo, rama o environment. GitHub documenta los formatos y claims del token [`sub` y `ref`](https://docs.github.com/en/actions/reference/security/oidc).
 
 ## 3. Roles y permisos
 
@@ -77,11 +77,11 @@ Crear los siguientes **Actions Variables**, no Secrets. No contienen credenciale
 | Repository | `AWS_TF_STATE_BUCKET` | Nombre exacto del bucket de state creado por bootstrap |
 | Repository | `AWS_REGION` | Región AWS, actualmente `us-east-1` |
 | Repository | `AURORA_ENGINE_VERSION` | Versión Aurora PostgreSQL compatible con la región y configuración |
-| Repository | `AWS_TERRAFORM_PLAN_ROLE_ARN` | ARN del rol de plan, trust al subject inmutable `repo:cdrojasm@52473654/allectricity.com@1467197076:ref:refs/heads/main` |
+| Repository | `AWS_TERRAFORM_PLAN_ROLE_ARN` | ARN del rol de plan; trust a subjects inmutables de main y environments, con `ref=refs/heads/main` |
 | Environment `staging` | `AWS_TERRAFORM_ROLE_ARN` | ARN del rol apply; trust al subject inmutable `repo:cdrojasm@52473654/allectricity.com@1467197076:environment:staging` |
 | Environment `production` | `AWS_TERRAFORM_ROLE_ARN` | ARN del rol apply; trust al subject inmutable `repo:cdrojasm@52473654/allectricity.com@1467197076:environment:production` |
 
-El job `plan` no declara environment: por eso sus cuatro variables tienen que ser de **repository scope** (u organization scope), como se listan arriba. Los dos roles de apply sí se resuelven desde el environment dinámico seleccionado por el workflow.
+El job `plan` declara el environment dinámico seleccionado, así que recibe las variables `AWS_API_APP_SECRETS_ARN` y `AWS_API_LAMBDA_RUNTIME_POLICY_ARN` del environment correspondiente. El rol plan conserva un ARN de repository scope; el rol apply se resuelve desde el environment dinámico.
 
 ## 5. Puesta en marcha y verificación
 
@@ -95,4 +95,4 @@ El plan binario debe tratarse como sensible porque puede contener valores de con
 
 ## Estado observado de la cuenta durante esta migración
 
-La inspección de solo lectura del 9 de diciembre de 2026 confirmó que el bucket de state, el proveedor OIDC y los roles plan/apply existen y que sus policies coinciden con la configuración, salvo los subjects, que ahora usan el formato inmutable. El state local del bootstrap todavía debe importar los recursos existentes. El workflow de plan ya asume el rol OIDC; su acceso al archivo `.tflock` sigue pendiente de la excepción `s3:PutObject`/`s3:DeleteObject` en el SCP de `us-east-1`.
+La inspección del 10 de diciembre de 2026 confirmó que el bucket de state, el proveedor OIDC y los roles plan/apply existen. El trust del rol plan debe incluir los subjects de environment y limitar el claim `ref` a `main`, porque el job de plan necesita leer variables de ese environment. El state local del bootstrap importa los recursos existentes; administra cambios futuros desde esa configuración y revisa el plan antes de aplicarlo.
