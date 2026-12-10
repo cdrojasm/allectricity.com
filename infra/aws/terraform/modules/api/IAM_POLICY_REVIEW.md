@@ -1,19 +1,22 @@
 # API Lambda runtime IAM policy
 
-**Status: pending scope review; do not attach or apply the generated baseline.**
+**Status: staging policy scoped, validated, and created in IAM.**
 
-IAM Policy Autopilot produced a baseline for the API runtime, but the result is too
-broad for deployment: it contains an S3 resource scope of `s3:::*` and an Aurora
-cluster wildcard. Keep `api_lambda_enabled = false` until those resources are
-scoped to the environment's Terraform outputs and the policy has been reviewed.
+IAM Policy Autopilot 0.4.0 analyzed the API Lambda entrypoint, S3 adapter, Aurora
+Data API client, and SQS dispatcher. The unmodified baseline is retained in
+`IAM_POLICY_AUTOPILOT_BASELINE_STAGING.json`; **do not attach it**. It includes
+unneeded S3 Object Lambda permissions and wildcard KMS/Secrets Manager scopes.
 
-The generated JSON was not available in this worktree when this note was written,
-so it is intentionally not reconstructed here. Once the exact artifact is copied
-into this file or a restricted review artifact, scope it and retain the original
-baseline separately for audit. Do not publish secrets with either artifact.
+`IAM_RUNTIME_POLICY_STAGING.json` scopes the runtime to the staging Aurora cluster,
+the app and Aurora secrets, the four buckets used by the API, the nine staging
+work queues, and the API Lambda log group. It excludes KMS access because staging
+uses AWS-managed encryption keys, and excludes the prompts/traces buckets because
+the API runtime does not access them. The policy contains no secret values.
 
-The Terraform module has no hand-written runtime permissions policy. It requires
-`api_lambda_runtime_policy_arn` and blocks API Lambda creation unless that reviewed
-policy ARN, the app secret ARN, and an immutable image SHA are supplied.
+The managed policy is `arn:aws:iam::240246764625:policy/allectricity-staging-api-runtime`.
+It is configured in the GitHub `staging` environment as
+`AWS_API_LAMBDA_RUNTIME_POLICY_ARN`. The Terraform module requires this policy ARN,
+the app secret ARN, and an immutable image SHA before creating the API Lambda. Keep
+the policy file and managed policy in sync when changing resources.
 The app secret's `AUTH_RESET_URL` must be an HTTPS URL; validate it when the
 handler loads the JSON secret, without logging the secret values.

@@ -1,0 +1,82 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "WriteApiLambdaLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "arn:aws:logs:us-east-1:240246764625:log-group:/aws/lambda/allectricity-staging-api:log-stream:*"
+    },
+    {
+      "Sid": "ReadApiAndAuroraSecrets",
+      "Effect": "Allow",
+      "Action": "secretsmanager:GetSecretValue",
+      "Resource": [
+        "arn:aws:secretsmanager:us-east-1:240246764625:secret:allectricity/staging/api-hrP2AY",
+        "arn:aws:secretsmanager:us-east-1:240246764625:secret:rds!cluster-516e33fd-8ade-4c00-8e66-747fdbd27773-Nh3NzO"
+      ]
+    },
+    {
+      "Sid": "UseStagingAuroraDataApi",
+      "Effect": "Allow",
+      "Action": [
+        "rds-data:BatchExecuteStatement",
+        "rds-data:BeginTransaction",
+        "rds-data:CommitTransaction",
+        "rds-data:ExecuteStatement",
+        "rds-data:RollbackTransaction"
+      ],
+      "Resource": "arn:aws:rds:us-east-1:240246764625:cluster:allectricity-staging-pg"
+    },
+    {
+      "Sid": "DiscoverStagingApiBuckets",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": [
+        "arn:aws:s3:::allectricity-staging-quarantine",
+        "arn:aws:s3:::allectricity-staging-documents",
+        "arn:aws:s3:::allectricity-staging-designs",
+        "arn:aws:s3:::allectricity-staging-templates"
+      ]
+    },
+    {
+      "Sid": "ReadStagingApiObjects",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": [
+        "arn:aws:s3:::allectricity-staging-quarantine/*",
+        "arn:aws:s3:::allectricity-staging-documents/*",
+        "arn:aws:s3:::allectricity-staging-designs/*",
+        "arn:aws:s3:::allectricity-staging-templates/*"
+      ]
+    },
+    {
+      "Sid": "UploadAndDeleteStagingQuarantineObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": "arn:aws:s3:::allectricity-staging-quarantine/*"
+    },
+    {
+      "Sid": "DispatchStagingJobs",
+      "Effect": "Allow",
+      "Action": "sqs:SendMessage",
+      "Resource": [
+        "arn:aws:sqs:us-east-1:240246764625:allectricity-staging-agent",
+        "arn:aws:sqs:us-east-1:240246764625:allectricity-staging-billing",
+        "arn:aws:sqs:us-east-1:240246764625:allectricity-staging-calculations",
+        "arn:aws:sqs:us-east-1:240246764625:allectricity-staging-default",
+        "arn:aws:sqs:us-east-1:240246764625:allectricity-staging-documents",
+        "arn:aws:sqs:us-east-1:240246764625:allectricity-staging-mail",
+        "arn:aws:sqs:us-east-1:240246764625:allectricity-staging-optimizer",
+        "arn:aws:sqs:us-east-1:240246764625:allectricity-staging-outbox",
+        "arn:aws:sqs:us-east-1:240246764625:allectricity-staging-render"
+      ]
+    }
+  ]
+}
