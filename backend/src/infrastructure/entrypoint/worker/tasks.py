@@ -300,7 +300,7 @@ def mailer():
 
 @lru_cache
 def dependencies():
-    store = SQLIdentityStore(os.environ["DATABASE_URL"])
+    store = SQLIdentityStore.from_env()
     return store, DeliverResetMail(
         store, FernetMessages(os.environ["AUTH_MAIL_ENCRYPTION_KEY"]), mailer()
     )
@@ -352,7 +352,7 @@ def _report_task_failure(sender=None, exception=None, **_):
 
 @lru_cache
 def upload_store():
-    return SQLIdentityStore(os.environ["DATABASE_URL"])
+    return SQLIdentityStore.from_env()
 
 
 @celery_app.task(name="spat.dispatch_reset_mail")

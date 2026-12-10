@@ -32,6 +32,10 @@ class PostgresKnowledgeGraph(KnowledgeGraphRepository):
 
     @classmethod
     def from_env(cls):
+        if os.getenv("SPAT_RUNTIME", "local").strip().lower() == "aws":
+            from src.infrastructure.persistence.identity_store import SQLIdentityStore
+
+            return cls(SQLIdentityStore.from_env().engine)
         url = os.getenv("DATABASE_URL")
         return cls(url) if url else None
 

@@ -1,8 +1,9 @@
-"""Small boto3 wrapper for Aurora RDS Data API.
+"""Low-level boto3 client for Aurora RDS Data API.
 
-This layer accepts SQL strings with Data API named parameters (``:name``). It deliberately
-stops before SQLAlchemy statement compilation or the application's repository/unit-of-work
-interfaces; those are separate integration steps.
+This client accepts SQL strings with Data API named parameters (``:name``). The adjacent
+``engine.DataAPIEngine`` compiles the application's SQLAlchemy Core statements and adapts
+Data API transactions/results to the repository connection interface. It is a deliberately
+small bridge, not a general SQLAlchemy DBAPI dialect or migration engine.
 """
 
 from __future__ import annotations

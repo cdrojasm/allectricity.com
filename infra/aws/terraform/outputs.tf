@@ -21,3 +21,17 @@ output "queue_urls" {
   description = "Queue URLs; no message contents or credentials."
   value       = module.queues.queue_urls
 }
+
+output "api_ecr_repository_url" {
+  description = "Private ECR repository for immutable API image tags."
+  value       = module.api.ecr_repository_url
+}
+
+output "api_lambda_function_name" {
+  value = module.api.function_name
+}
+
+output "api_endpoint" {
+  description = "API Gateway HTTP API endpoint; null until api_lambda_enabled=true."
+  value       = module.api.api_url
+}

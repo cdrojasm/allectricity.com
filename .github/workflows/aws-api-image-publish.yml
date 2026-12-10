@@ -1,0 +1,90 @@
+name: aws-api-image-publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: AWS environment whose API image to publish
+        type: choice
+        required: true
+        options: [staging, production]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aws-api-image-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish API image (${{ inputs.environment }})
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_PUBLISH_ROLE_ARN: ${{ vars.AWS_LAMBDA_PUBLISH_ROLE_ARN }}
+      ECR_REPOSITORY: allectricity-${{ inputs.environment }}-api
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Require AWS image publisher configuration
+        run: |
+          test -n "$AWS_REGION" || { echo "AWS_REGION is not configured"; exit 2; }
+          test "$AWS_REGION" != "--" || { echo "AWS_REGION is a placeholder"; exit 2; }
+          test -n "$AWS_PUBLISH_ROLE_ARN" || { echo "AWS_LAMBDA_PUBLISH_ROLE_ARN is not configured in this environment"; exit 2; }
+          test "$AWS_PUBLISH_ROLE_ARN" != "--" || { echo "AWS_LAMBDA_PUBLISH_ROLE_ARN is a placeholder"; exit 2; }
+
+      - name: Assume the environment-scoped image publisher role with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_PUBLISH_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: gha-api-image-${{ inputs.environment }}-${{ github.run_id }}
+
+      - name: Resolve account and ECR image URI
+        id: image
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          REGISTRY="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+          echo "registry=$REGISTRY" >> "$GITHUB_OUTPUT"
+          echo "uri=$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push immutable API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/aws/lambda/Dockerfile.api
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.image.outputs.uri }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Publish the next step
+        env:
+          IMAGE_URI: ${{ steps.image.outputs.uri }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          {
+            echo '### API image published'
+            echo "Environment: `$ENVIRONMENT`"
+            echo "Image: `$IMAGE_URI`"
+            echo
+            echo "Next, run **aws-terraform-deploy** with the same environment, `api_lambda_enabled=true`, and `api_image_tag=$IMAGE_TAG`. Review the plan and approve the protected environment before Lambda/API Gateway resources are applied."
+          } >> "$GITHUB_STEP_SUMMARY"
