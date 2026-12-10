@@ -48,6 +48,7 @@ jobs:
   plan:
     name: Plan ${{ inputs.environment }}
     needs: guard
+    environment: ${{ inputs.environment }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
