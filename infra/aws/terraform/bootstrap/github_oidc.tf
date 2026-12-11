@@ -491,6 +491,7 @@ locals {
             "logs:GetDeliveryDestination",
             "logs:GetDeliveryDestinationPolicy",
             "logs:GetDeliverySource",
+            "logs:ListTagsForResource",
             "logs:PutDeliveryDestination",
             "logs:PutDeliveryDestinationPolicy",
             "logs:PutDeliverySource",
