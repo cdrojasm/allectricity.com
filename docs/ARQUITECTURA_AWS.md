@@ -96,6 +96,16 @@ Las líneas discontinuas señalan piezas o conexiones que todavía no forman par
 5. Completar los workers/flujo OCR y antivirus, y probar los flujos principales de extremo a extremo.
 6. Hacer el cutover de producción con ventana, verificación DNS y rollback. Desactivar Railway solo después de confirmar frontend, API, datos, cargas, correo y pagos en AWS.
 
+### Orden de habilitación del frontend en staging
+
+1. Fusionar el PR de hosting cuando sus validaciones terminen.
+2. Desde `infra/aws/terraform/bootstrap`, usar el state local ya existente; ejecutar `terraform init` y `terraform plan`, revisar que no proponga recrear el bucket de state, OIDC provider o roles existentes, y solo entonces aplicar. El bootstrap actualiza las políticas Terraform y crea `allectricity-github-frontend-publisher-staging` y `...-production`. Si el state no contiene esos recursos, seguir primero las instrucciones de importación de `infra/aws/terraform/bootstrap/README.md`. No versionar `terraform.tfstate` ni sus backups.
+3. Copiar el output `github_frontend_publisher_role_arns.staging` a la variable `AWS_FRONTEND_PUBLISH_ROLE_ARN` del entorno GitHub `staging`.
+4. Ejecutar `aws-terraform-deploy` para `staging` con `api_lambda_enabled=true` y `frontend_enabled=true`, revisando el plan antes de confirmar `apply`. Reutilizar el tag SHA de la imagen API actualmente desplegada y sus variables ya configuradas.
+5. Copiar los outputs `frontend_distribution_id` y `frontend_bucket_name` del apply. Añadir el ID como `AWS_FRONTEND_DISTRIBUTION_ID` en el entorno GitHub `staging`.
+6. Ejecutar manualmente `aws-frontend-deploy` para `staging`; el workflow compila, publica a S3 e invalida solo `/index.html`.
+7. Probar el URL `frontend_url`: app, landing, páginas de ayuda, login Google, llamadas `/api/*` y carga de archivo (S3 CORS). Todavía no cambia ningún registro de Namecheap.
+
 ## Vista automática
 
 Para mantener esta vista junto al código se puede abrir el Mermaid de arriba desde GitHub o el IDE. La opción de terceros que más se parece a un mapa descubierto del entorno es Cloudcraft; requiere conectar permisos de lectura a la cuenta y revisar su plan. AWS Infrastructure Composer dibuja templates CloudFormation/SAM, pero este proyecto se administra con Terraform y Composer no importa directamente este stack de Terraform.
