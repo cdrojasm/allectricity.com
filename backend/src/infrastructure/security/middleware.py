@@ -1,7 +1,7 @@
 from fastapi import Request, Depends
 from fastapi.security import HTTPBearer
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from src.domain.identity import ServiceError
 from fastapi.routing import APIRoute
@@ -33,30 +33,35 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         path = request.url.path.rstrip("/")
         try:
-            if path.startswith("/api/"):
-                identity = request.app.state.services.identity
-                if (request.method, path) in TRUSTED_WEBHOOKS:
-                    # The route validates the sender (MinIO token, Mercado Pago signature).
-                    pass
-                elif (request.method, path) in PUBLIC or any(path.startswith(prefix) for prefix in PUBLIC_PREFIXES):
-                    # Real client IP (trusted-proxy aware) when available; memory/Redis counter, no DB hit.
-                    policy_for(request.app).apply(request, "auth", None, client_ip(request))
-                else:
-                    scheme, _, token = request.headers.get(
-                        "authorization", ""
-                    ).partition(" ")
-                    if scheme.lower() != "bearer" or not token or len(token) > 12000:
-                        raise ServiceError(401, "Bearer token required")
-                    request.state.principal = await run_in_threadpool(
-                        identity.authenticate, token
-                    )
-                    category = category_for(request.method, path)
-                    policy = policy_for(request.app)
-                    # Concurrency checks may query the database, so run the policy off the event loop.
-                    await run_in_threadpool(
-                        policy.apply, request, category, request.state.principal, client_ip(request)
-                    )
-            response = await call_next(request)
+            if request.method == "OPTIONS" and path.startswith("/api/"):
+                # Browser CORS preflights carry no bearer token. API Gateway adds the
+                # configured CORS headers to this response; actual requests still auth below.
+                response = Response(status_code=204)
+            else:
+                if path.startswith("/api/"):
+                    identity = request.app.state.services.identity
+                    if (request.method, path) in TRUSTED_WEBHOOKS:
+                        # The route validates the sender (MinIO token, Mercado Pago signature).
+                        pass
+                    elif (request.method, path) in PUBLIC or any(path.startswith(prefix) for prefix in PUBLIC_PREFIXES):
+                        # Real client IP (trusted-proxy aware) when available; memory/Redis counter, no DB hit.
+                        policy_for(request.app).apply(request, "auth", None, client_ip(request))
+                    else:
+                        scheme, _, token = request.headers.get(
+                            "authorization", ""
+                        ).partition(" ")
+                        if scheme.lower() != "bearer" or not token or len(token) > 12000:
+                            raise ServiceError(401, "Bearer token required")
+                        request.state.principal = await run_in_threadpool(
+                            identity.authenticate, token
+                        )
+                        category = category_for(request.method, path)
+                        policy = policy_for(request.app)
+                        # Concurrency checks may query the database, so run the policy off the event loop.
+                        await run_in_threadpool(
+                            policy.apply, request, category, request.state.principal, client_ip(request)
+                        )
+                response = await call_next(request)
         except ServiceError as exc:
             response = JSONResponse({"detail": exc.message}, status_code=exc.status)
             if exc.status == 401:
