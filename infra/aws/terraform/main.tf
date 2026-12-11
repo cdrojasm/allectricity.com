@@ -47,3 +47,16 @@ module "api" {
   throttle_rate       = var.api_throttle_rate
   throttle_burst      = var.api_throttle_burst
 }
+
+data "aws_caller_identity" "current" {}
+
+module "web" {
+  count  = var.frontend_enabled ? 1 : 0
+  source = "./modules/web"
+
+  name                   = local.name
+  enabled                = true
+  api_origin_domain_name = try(trimprefix(module.api.api_url, "https://"), "")
+  account_id             = data.aws_caller_identity.current.account_id
+  region                 = var.aws_region
+}

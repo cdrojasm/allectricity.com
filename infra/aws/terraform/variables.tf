@@ -13,7 +13,7 @@ variable "project" {
 variable "quarantine_cors_allowed_origins" {
   description = "Frontend origins allowed to upload files directly to S3 quarantine."
   type        = list(string)
-  default     = ["https://allectricity.com", "https://www.allectricity.com", "https://app.allectricity.com"]
+  default     = ["https://allectricity.com", "https://www.allectricity.com", "https://app.allectricity.com", "https://*.cloudfront.net"]
 }
 
 variable "environment" {
@@ -64,6 +64,12 @@ variable "monthly_budget_usd" {
 
 variable "api_lambda_enabled" {
   description = "Create the API Lambda and HTTP API only after the image has been published to ECR and app secrets are ready."
+  type        = bool
+  default     = false
+}
+
+variable "frontend_enabled" {
+  description = "Create the private S3 + CloudFront frontend after API Gateway and its Lambda are available."
   type        = bool
   default     = false
 }

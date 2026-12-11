@@ -30,6 +30,13 @@ locals {
     ]
   }
 
+  frontend_bucket_arns = {
+    for environment in local.environments : environment => [
+      "arn:${data.aws_partition.current.partition}:s3:::allectricity-${environment}-frontend",
+      "arn:${data.aws_partition.current.partition}:s3:::allectricity-${environment}-frontend-logs",
+    ]
+  }
+
   queue_arns = {
     for environment in local.environments : environment => flatten([
       for queue_name in local.queue_names : [
@@ -162,6 +169,63 @@ locals {
           "s3:ListBucket",
         ]
         Resource = flatten([for environment in local.environments : local.app_bucket_arns[environment]])
+      },
+      {
+        Sid    = "ReadCurrentFrontendBuckets"
+        Effect = "Allow"
+        Action = [
+          "s3:GetBucketAcl",
+          "s3:GetBucketLocation",
+          "s3:GetBucketOwnershipControls",
+          "s3:GetBucketPolicy",
+          "s3:GetBucketPublicAccessBlock",
+          "s3:GetBucketTagging",
+          "s3:GetBucketVersioning",
+          "s3:GetEncryptionConfiguration",
+          "s3:GetLifecycleConfiguration",
+          "s3:ListBucket",
+        ]
+        Resource = flatten([for environment in local.environments : local.frontend_bucket_arns[environment]])
+      },
+      {
+        Sid    = "ReadCurrentCloudFrontResources"
+        Effect = "Allow"
+        Action = [
+          "cloudfront:GetDistribution",
+          "cloudfront:GetDistributionConfig",
+          "cloudfront:GetFunction",
+          "cloudfront:GetCachePolicy",
+          "cloudfront:GetOriginAccessControl",
+          "cloudfront:GetOriginRequestPolicy",
+          "cloudfront:GetResponseHeadersPolicy",
+          "cloudfront:ListCachePolicies",
+          "cloudfront:ListDistributions",
+          "cloudfront:ListFunctions",
+          "cloudfront:ListOriginAccessControls",
+          "cloudfront:ListOriginRequestPolicies",
+          "cloudfront:ListResponseHeadersPolicies",
+          "cloudfront:ListTagsForResource",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "ReadCurrentCloudFrontLogDeliveries"
+        Effect = "Allow"
+        Action = [
+          "logs:DescribeConfigurationTemplates",
+          "logs:DescribeDeliveries",
+          "logs:DescribeDeliveryDestinations",
+          "logs:DescribeDeliverySources",
+          "logs:GetDelivery",
+          "logs:GetDeliveryDestination",
+          "logs:GetDeliveryDestinationPolicy",
+          "logs:GetDeliverySource",
+          "logs:ListTagsForResource",
+        ]
+        Resource = "*"
+        Condition = {
+          StringEquals = { "aws:RequestedRegion" = var.aws_region }
+        }
       },
       {
         Sid      = "ReadCurrentQueues"
@@ -312,6 +376,131 @@ locals {
             "s3:PutLifecycleConfiguration",
           ]
           Resource = local.app_bucket_arns[environment]
+        },
+        {
+          Sid    = "ReadEnvironmentFrontendBuckets"
+          Effect = "Allow"
+          Action = [
+            "s3:GetBucketAcl",
+            "s3:GetBucketLocation",
+            "s3:GetBucketOwnershipControls",
+            "s3:GetBucketPolicy",
+            "s3:GetBucketPublicAccessBlock",
+            "s3:GetBucketTagging",
+            "s3:GetBucketVersioning",
+            "s3:GetEncryptionConfiguration",
+            "s3:GetLifecycleConfiguration",
+            "s3:ListBucket",
+          ]
+          Resource = local.frontend_bucket_arns[environment]
+        },
+        {
+          Sid    = "ManageEnvironmentFrontendBuckets"
+          Effect = "Allow"
+          Action = [
+            "s3:CreateBucket",
+            "s3:DeleteBucket",
+            "s3:DeleteBucketPolicy",
+            "s3:PutLifecycleConfiguration",
+            "s3:PutBucketOwnershipControls",
+            "s3:PutBucketPolicy",
+            "s3:PutBucketPublicAccessBlock",
+            "s3:PutBucketTagging",
+            "s3:PutBucketVersioning",
+            "s3:PutEncryptionConfiguration",
+          ]
+          Resource = local.frontend_bucket_arns[environment]
+        },
+        {
+          Sid    = "ManageEnvironmentCloudFrontDistributions"
+          Effect = "Allow"
+          Action = [
+            "cloudfront:DeleteDistribution",
+            "cloudfront:GetDistribution",
+            "cloudfront:GetDistributionConfig",
+            "cloudfront:ListTagsForResource",
+            "cloudfront:TagResource",
+            "cloudfront:UntagResource",
+            "cloudfront:UpdateDistribution",
+            "cloudfront:AllowVendedLogDeliveryForResource",
+          ]
+          Resource = "arn:${data.aws_partition.current.partition}:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/*"
+        },
+        {
+          Sid    = "CreateEnvironmentCloudFrontResources"
+          Effect = "Allow"
+          Action = [
+            "cloudfront:CreateCachePolicy",
+            "cloudfront:CreateDistribution",
+            "cloudfront:CreateFunction",
+            "cloudfront:CreateOriginAccessControl",
+            "cloudfront:ListCachePolicies",
+            "cloudfront:ListDistributions",
+            "cloudfront:ListFunctions",
+            "cloudfront:ListOriginAccessControls",
+            "cloudfront:ListOriginRequestPolicies",
+            "cloudfront:ListResponseHeadersPolicies",
+          ]
+          Resource = "*"
+        },
+        {
+          Sid    = "ManageEnvironmentCloudFrontFunctionAndPolicies"
+          Effect = "Allow"
+          Action = [
+            "cloudfront:DeleteCachePolicy",
+            "cloudfront:DeleteFunction",
+            "cloudfront:DeleteOriginAccessControl",
+            "cloudfront:DescribeFunction",
+            "cloudfront:GetCachePolicy",
+            "cloudfront:GetFunction",
+            "cloudfront:GetOriginAccessControl",
+            "cloudfront:GetOriginAccessControlConfig",
+            "cloudfront:GetOriginRequestPolicy",
+            "cloudfront:GetResponseHeadersPolicy",
+            "cloudfront:ListTagsForResource",
+            "cloudfront:PublishFunction",
+            "cloudfront:TagResource",
+            "cloudfront:UntagResource",
+            "cloudfront:UpdateCachePolicy",
+            "cloudfront:UpdateFunction",
+            "cloudfront:UpdateOriginAccessControl",
+          ]
+          Resource = [
+            "arn:${data.aws_partition.current.partition}:cloudfront::${data.aws_caller_identity.current.account_id}:cache-policy/*",
+            "arn:${data.aws_partition.current.partition}:cloudfront::${data.aws_caller_identity.current.account_id}:function/allectricity-${environment}-frontend-spa-routes",
+            "arn:${data.aws_partition.current.partition}:cloudfront::${data.aws_caller_identity.current.account_id}:origin-access-control/*",
+            "arn:${data.aws_partition.current.partition}:cloudfront::aws:cache-policy/*",
+            "arn:${data.aws_partition.current.partition}:cloudfront::aws:origin-request-policy/*",
+            "arn:${data.aws_partition.current.partition}:cloudfront::aws:response-headers-policy/*",
+          ]
+        },
+        {
+          Sid    = "ManageEnvironmentCloudFrontAccessLogs"
+          Effect = "Allow"
+          Action = [
+            "logs:CreateDelivery",
+            "logs:DeleteDelivery",
+            "logs:DeleteDeliveryDestination",
+            "logs:DeleteDeliveryDestinationPolicy",
+            "logs:DeleteDeliverySource",
+            "logs:DescribeConfigurationTemplates",
+            "logs:DescribeDeliveries",
+            "logs:DescribeDeliveryDestinations",
+            "logs:DescribeDeliverySources",
+            "logs:GetDelivery",
+            "logs:GetDeliveryDestination",
+            "logs:GetDeliveryDestinationPolicy",
+            "logs:GetDeliverySource",
+            "logs:ListTagsForResource",
+            "logs:PutDeliveryDestination",
+            "logs:PutDeliveryDestinationPolicy",
+            "logs:PutDeliverySource",
+            "logs:UpdateDeliveryConfiguration",
+          ]
+          Resource = "*"
+          Condition = {
+            StringEquals = { "aws:RequestedRegion" = var.aws_region }
+          }
         },
         {
           Sid      = "ReadEnvironmentQueues"

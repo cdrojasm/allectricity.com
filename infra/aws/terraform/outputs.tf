@@ -35,3 +35,18 @@ output "api_endpoint" {
   description = "API Gateway HTTP API endpoint; null until api_lambda_enabled=true."
   value       = module.api.api_url
 }
+
+output "frontend_bucket_name" {
+  description = "Private S3 bucket used by the optional CloudFront frontend."
+  value       = var.frontend_enabled ? module.web[0].bucket_name : null
+}
+
+output "frontend_distribution_id" {
+  description = "CloudFront distribution ID for the optional frontend."
+  value       = var.frontend_enabled ? module.web[0].distribution_id : null
+}
+
+output "frontend_url" {
+  description = "Default CloudFront URL for the optional frontend; no production DNS is changed."
+  value       = var.frontend_enabled ? "https://${module.web[0].distribution_domain_name}" : null
+}
