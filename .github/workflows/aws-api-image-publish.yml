@@ -72,6 +72,7 @@ jobs:
           file: deploy/aws/lambda/Dockerfile.api
           platforms: linux/amd64
           push: true
+          provenance: false
           tags: ${{ steps.image.outputs.uri }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
