@@ -37,6 +37,17 @@ locals {
     ]
   }
 
+  api_repository_arns = {
+    for environment in local.environments : environment =>
+    "arn:${data.aws_partition.current.partition}:ecr:${var.aws_region}:${data.aws_caller_identity.current.account_id}:repository/allectricity-${environment}-api"
+  }
+
+  staging_api_lambda_arn = "arn:${data.aws_partition.current.partition}:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:allectricity-staging-api"
+  staging_api_log_group_arns = [
+    "arn:${data.aws_partition.current.partition}:logs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/allectricity-staging-api",
+    "arn:${data.aws_partition.current.partition}:logs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/apigateway/allectricity-staging-api",
+  ]
+
   queue_arns = {
     for environment in local.environments : environment => flatten([
       for queue_name in local.queue_names : [
@@ -53,6 +64,74 @@ locals {
       "arn:${data.aws_partition.current.partition}:rds:${var.aws_region}:${data.aws_caller_identity.current.account_id}:subgrp:allectricity-${environment}-aurora",
     ]
   }
+
+  staging_api_apply_statements = [
+    {
+      Sid      = "DescribeAuroraGlobalClusters"
+      Effect   = "Allow"
+      Action   = "rds:DescribeGlobalClusters"
+      Resource = "*"
+    },
+    {
+      Sid    = "ManageStagingApiExecutionRole"
+      Effect = "Allow"
+      Action = [
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:GetRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:ListAttachedRolePolicies",
+        "iam:PassRole",
+        "iam:ListInstanceProfilesForRole",
+      ]
+      Resource = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/allectricity-staging-api-execution"
+    },
+    {
+      # Preserve the already-used API deployment scope; narrow action/resource
+      # permissions in a separate change after confirming Terraform's calls.
+      Sid      = "EnableAPIAgatewayAndLambdas"
+      Effect   = "Allow"
+      Action   = ["lambda:*", "apigateway:*", "cloudwatch:*"]
+      Resource = "*"
+    },
+    {
+      Sid      = "ManageStagingApiLogGroups"
+      Effect   = "Allow"
+      Action   = ["logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy", "logs:ListTagsForResource", "logs:TagResource", "logs:UntagResource"]
+      Resource = [for arn in local.staging_api_log_group_arns : "${arn}*"]
+    },
+    {
+      Sid      = "DescribeStagingApiLogGroups"
+      Effect   = "Allow"
+      Action   = "logs:DescribeLogGroups"
+      Resource = "*"
+    },
+    {
+      Sid      = "ListStagingApiRoleInlinePolicies"
+      Effect   = "Allow"
+      Action   = "iam:ListRolePolicies"
+      Resource = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/allectricity-staging-api-execution"
+    },
+    {
+      Sid      = "ManageStagingApiGatewayLogDelivery"
+      Effect   = "Allow"
+      Action   = ["logs:CreateLogDelivery", "logs:PutResourcePolicy", "logs:UpdateLogDelivery", "logs:DeleteLogDelivery", "logs:CreateLogGroup", "logs:DescribeResourcePolicies", "logs:GetLogDelivery", "logs:ListLogDeliveries"]
+      Resource = "*"
+      Condition = {
+        StringEquals = { "aws:RequestedRegion" = var.aws_region }
+      }
+    },
+    {
+      Sid      = "ReadStagingApiGatewayLogStreams"
+      Effect   = "Allow"
+      Action   = ["logs:DescribeLogStreams", "logs:GetLogEvents", "logs:FilterLogEvents"]
+      Resource = [for arn in local.staging_api_log_group_arns : "${arn}:*"]
+    },
+  ]
 
   github_plan_trust = jsonencode({
     Version = "2012-10-17"
@@ -126,6 +205,18 @@ locals {
         Resource = aws_s3_bucket.terraform_state.arn
       },
       {
+        Sid      = "DescribeAuroraGlobalClusters"
+        Effect   = "Allow"
+        Action   = "rds:DescribeGlobalClusters"
+        Resource = "*"
+      },
+      {
+        Sid      = "ReadApiRepositoryMetadata"
+        Effect   = "Allow"
+        Action   = ["ecr:DescribeRepositories", "ecr:ListTagsForResource", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy"]
+        Resource = [for environment in local.environments : local.api_repository_arns[environment]]
+      },
+      {
         Sid    = "ReadCurrentTerraformResources"
         Effect = "Allow"
         Action = [
@@ -156,14 +247,20 @@ locals {
         Sid    = "ReadCurrentApplicationBuckets"
         Effect = "Allow"
         Action = [
+          "s3:GetAccelerateConfiguration",
           "s3:GetBucketAcl",
           "s3:GetBucketCORS",
           "s3:GetBucketLocation",
           "s3:GetBucketOwnershipControls",
+          "s3:GetBucketLogging",
           "s3:GetBucketPolicy",
+          "s3:GetBucketWebsite",
           "s3:GetBucketPublicAccessBlock",
           "s3:GetBucketTagging",
           "s3:GetBucketVersioning",
+          "s3:GetBucketObjectLockConfiguration",
+          "s3:GetBucketRequestPayment",
+          "s3:GetReplicationConfiguration",
           "s3:GetEncryptionConfiguration",
           "s3:GetLifecycleConfiguration",
           "s3:ListBucket",
@@ -228,6 +325,36 @@ locals {
         }
       },
       {
+        Sid      = "ReadStagingApiExecutionRoleForPlan"
+        Effect   = "Allow"
+        Action   = ["iam:GetRole", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies"]
+        Resource = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/allectricity-staging-api-execution"
+      },
+      {
+        Sid      = "ReadStagingApiGatewayForPlan"
+        Effect   = "Allow"
+        Action   = "apigateway:GET"
+        Resource = "arn:${data.aws_partition.current.partition}:apigateway:${var.aws_region}::/apis/*"
+      },
+      {
+        Sid      = "ReadStagingApiLambdaForPlan"
+        Effect   = "Allow"
+        Action   = ["lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:GetPolicy", "lambda:ListTags", "lambda:ListVersionsByFunction"]
+        Resource = local.staging_api_lambda_arn
+      },
+      {
+        Sid      = "ReadStagingApiLogGroupsForPlan"
+        Effect   = "Allow"
+        Action   = "logs:DescribeLogGroups"
+        Resource = "*"
+      },
+      {
+        Sid      = "ReadStagingApiLogGroupTagsForPlan"
+        Effect   = "Allow"
+        Action   = "logs:ListTagsForResource"
+        Resource = local.staging_api_log_group_arns
+      },
+      {
         Sid      = "ReadCurrentQueues"
         Effect   = "Allow"
         Action   = ["sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:ListQueueTags"]
@@ -239,7 +366,7 @@ locals {
   github_apply_policies = {
     for environment in local.environments : environment => jsonencode({
       Version = "2012-10-17"
-      Statement = [
+      Statement = concat([
         {
           Sid      = "HeadTerraformStateBucket"
           Effect   = "Allow"
@@ -274,6 +401,21 @@ locals {
           Effect   = "Allow"
           Action   = "s3:GetBucketLocation"
           Resource = aws_s3_bucket.terraform_state.arn
+        },
+        {
+          Sid    = "ManageEnvironmentApiRepository"
+          Effect = "Allow"
+          Action = [
+            "ecr:CreateRepository",
+            "ecr:DescribeRepositories",
+            "ecr:ListTagsForResource",
+            "ecr:TagResource",
+            "ecr:PutLifecyclePolicy",
+            "ecr:SetRepositoryPolicy",
+            "ecr:GetLifecyclePolicy",
+            "ecr:GetRepositoryPolicy",
+          ]
+          Resource = local.api_repository_arns[environment]
         },
         {
           Sid    = "ReadEnvironmentNetworkResources"
@@ -352,6 +494,7 @@ locals {
             "s3:GetBucketLocation",
             "s3:GetBucketOwnershipControls",
             "s3:GetBucketPolicy",
+            "s3:GetBucketWebsite",
             "s3:GetBucketPublicAccessBlock",
             "s3:GetBucketTagging",
             "s3:GetBucketVersioning",
@@ -378,131 +521,6 @@ locals {
           Resource = local.app_bucket_arns[environment]
         },
         {
-          Sid    = "ReadEnvironmentFrontendBuckets"
-          Effect = "Allow"
-          Action = [
-            "s3:GetBucketAcl",
-            "s3:GetBucketLocation",
-            "s3:GetBucketOwnershipControls",
-            "s3:GetBucketPolicy",
-            "s3:GetBucketPublicAccessBlock",
-            "s3:GetBucketTagging",
-            "s3:GetBucketVersioning",
-            "s3:GetEncryptionConfiguration",
-            "s3:GetLifecycleConfiguration",
-            "s3:ListBucket",
-          ]
-          Resource = local.frontend_bucket_arns[environment]
-        },
-        {
-          Sid    = "ManageEnvironmentFrontendBuckets"
-          Effect = "Allow"
-          Action = [
-            "s3:CreateBucket",
-            "s3:DeleteBucket",
-            "s3:DeleteBucketPolicy",
-            "s3:PutLifecycleConfiguration",
-            "s3:PutBucketOwnershipControls",
-            "s3:PutBucketPolicy",
-            "s3:PutBucketPublicAccessBlock",
-            "s3:PutBucketTagging",
-            "s3:PutBucketVersioning",
-            "s3:PutEncryptionConfiguration",
-          ]
-          Resource = local.frontend_bucket_arns[environment]
-        },
-        {
-          Sid    = "ManageEnvironmentCloudFrontDistributions"
-          Effect = "Allow"
-          Action = [
-            "cloudfront:DeleteDistribution",
-            "cloudfront:GetDistribution",
-            "cloudfront:GetDistributionConfig",
-            "cloudfront:ListTagsForResource",
-            "cloudfront:TagResource",
-            "cloudfront:UntagResource",
-            "cloudfront:UpdateDistribution",
-            "cloudfront:AllowVendedLogDeliveryForResource",
-          ]
-          Resource = "arn:${data.aws_partition.current.partition}:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/*"
-        },
-        {
-          Sid    = "CreateEnvironmentCloudFrontResources"
-          Effect = "Allow"
-          Action = [
-            "cloudfront:CreateCachePolicy",
-            "cloudfront:CreateDistribution",
-            "cloudfront:CreateFunction",
-            "cloudfront:CreateOriginAccessControl",
-            "cloudfront:ListCachePolicies",
-            "cloudfront:ListDistributions",
-            "cloudfront:ListFunctions",
-            "cloudfront:ListOriginAccessControls",
-            "cloudfront:ListOriginRequestPolicies",
-            "cloudfront:ListResponseHeadersPolicies",
-          ]
-          Resource = "*"
-        },
-        {
-          Sid    = "ManageEnvironmentCloudFrontFunctionAndPolicies"
-          Effect = "Allow"
-          Action = [
-            "cloudfront:DeleteCachePolicy",
-            "cloudfront:DeleteFunction",
-            "cloudfront:DeleteOriginAccessControl",
-            "cloudfront:DescribeFunction",
-            "cloudfront:GetCachePolicy",
-            "cloudfront:GetFunction",
-            "cloudfront:GetOriginAccessControl",
-            "cloudfront:GetOriginAccessControlConfig",
-            "cloudfront:GetOriginRequestPolicy",
-            "cloudfront:GetResponseHeadersPolicy",
-            "cloudfront:ListTagsForResource",
-            "cloudfront:PublishFunction",
-            "cloudfront:TagResource",
-            "cloudfront:UntagResource",
-            "cloudfront:UpdateCachePolicy",
-            "cloudfront:UpdateFunction",
-            "cloudfront:UpdateOriginAccessControl",
-          ]
-          Resource = [
-            "arn:${data.aws_partition.current.partition}:cloudfront::${data.aws_caller_identity.current.account_id}:cache-policy/*",
-            "arn:${data.aws_partition.current.partition}:cloudfront::${data.aws_caller_identity.current.account_id}:function/allectricity-${environment}-frontend-spa-routes",
-            "arn:${data.aws_partition.current.partition}:cloudfront::${data.aws_caller_identity.current.account_id}:origin-access-control/*",
-            "arn:${data.aws_partition.current.partition}:cloudfront::aws:cache-policy/*",
-            "arn:${data.aws_partition.current.partition}:cloudfront::aws:origin-request-policy/*",
-            "arn:${data.aws_partition.current.partition}:cloudfront::aws:response-headers-policy/*",
-          ]
-        },
-        {
-          Sid    = "ManageEnvironmentCloudFrontAccessLogs"
-          Effect = "Allow"
-          Action = [
-            "logs:CreateDelivery",
-            "logs:DeleteDelivery",
-            "logs:DeleteDeliveryDestination",
-            "logs:DeleteDeliveryDestinationPolicy",
-            "logs:DeleteDeliverySource",
-            "logs:DescribeConfigurationTemplates",
-            "logs:DescribeDeliveries",
-            "logs:DescribeDeliveryDestinations",
-            "logs:DescribeDeliverySources",
-            "logs:GetDelivery",
-            "logs:GetDeliveryDestination",
-            "logs:GetDeliveryDestinationPolicy",
-            "logs:GetDeliverySource",
-            "logs:ListTagsForResource",
-            "logs:PutDeliveryDestination",
-            "logs:PutDeliveryDestinationPolicy",
-            "logs:PutDeliverySource",
-            "logs:UpdateDeliveryConfiguration",
-          ]
-          Resource = "*"
-          Condition = {
-            StringEquals = { "aws:RequestedRegion" = var.aws_region }
-          }
-        },
-        {
           Sid      = "ReadEnvironmentQueues"
           Effect   = "Allow"
           Action   = ["sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:ListQueueTags"]
@@ -520,7 +538,7 @@ locals {
           ]
           Resource = local.queue_arns[environment]
         },
-      ]
+      ], [for statement in local.staging_api_apply_statements : statement if environment == "staging"])
     })
   }
 }
