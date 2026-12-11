@@ -23,6 +23,11 @@ on:
         type: string
         required: false
         default: ""
+      frontend_enabled:
+        description: Create private S3 + CloudFront frontend and access logging
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -64,6 +69,7 @@ jobs:
       API_LAMBDA_RUNTIME_POLICY_ARN: ${{ vars.AWS_API_LAMBDA_RUNTIME_POLICY_ARN }}
       API_LAMBDA_ENABLED: ${{ inputs.api_lambda_enabled }}
       API_IMAGE_TAG: ${{ inputs.api_image_tag }}
+      FRONTEND_ENABLED: ${{ inputs.frontend_enabled }}
     steps:
       - uses: actions/checkout@v4
 
@@ -84,6 +90,9 @@ jobs:
             test -n "$API_IMAGE_TAG" || { echo "api_image_tag is required when api_lambda_enabled=true"; exit 2; }
             test -n "$API_APP_SECRETS_ARN" || { echo "AWS_API_APP_SECRETS_ARN is required when api_lambda_enabled=true"; exit 2; }
             test -n "$API_LAMBDA_RUNTIME_POLICY_ARN" || { echo "AWS_API_LAMBDA_RUNTIME_POLICY_ARN is required when api_lambda_enabled=true"; exit 2; }
+          fi
+          if [ "$FRONTEND_ENABLED" = "true" ] && [ "$API_LAMBDA_ENABLED" != "true" ]; then
+            echo "frontend_enabled=true requires api_lambda_enabled=true"; exit 2
           fi
 
       - name: Configure read-only AWS credentials with OIDC
@@ -114,6 +123,7 @@ jobs:
             -var="aws_region=$AWS_REGION" \
             -var="aurora_engine_version=$AURORA_ENGINE_VERSION" \
             -var="api_lambda_enabled=$API_LAMBDA_ENABLED" \
+            -var="frontend_enabled=$FRONTEND_ENABLED" \
             -var="api_image_tag=$API_IMAGE_TAG" \
             -var="api_app_secrets_arn=$API_APP_SECRETS_ARN" \
             -var="api_lambda_runtime_policy_arn=$API_LAMBDA_RUNTIME_POLICY_ARN" \
@@ -153,6 +163,7 @@ jobs:
       API_LAMBDA_RUNTIME_POLICY_ARN: ${{ vars.AWS_API_LAMBDA_RUNTIME_POLICY_ARN }}
       API_LAMBDA_ENABLED: ${{ inputs.api_lambda_enabled }}
       API_IMAGE_TAG: ${{ inputs.api_image_tag }}
+      FRONTEND_ENABLED: ${{ inputs.frontend_enabled }}
     steps:
       - uses: actions/checkout@v4
 
@@ -170,6 +181,9 @@ jobs:
             test -n "$API_IMAGE_TAG" || { echo "api_image_tag is required when api_lambda_enabled=true"; exit 2; }
             test -n "$API_APP_SECRETS_ARN" || { echo "AWS_API_APP_SECRETS_ARN is required when api_lambda_enabled=true"; exit 2; }
             test -n "$API_LAMBDA_RUNTIME_POLICY_ARN" || { echo "AWS_API_LAMBDA_RUNTIME_POLICY_ARN is required when api_lambda_enabled=true"; exit 2; }
+          fi
+          if [ "$FRONTEND_ENABLED" = "true" ] && [ "$API_LAMBDA_ENABLED" != "true" ]; then
+            echo "frontend_enabled=true requires api_lambda_enabled=true"; exit 2
           fi
 
       - name: Configure apply AWS credentials with OIDC
