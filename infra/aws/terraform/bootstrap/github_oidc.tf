@@ -298,6 +298,7 @@ locals {
         Action = [
           "cloudfront:GetDistribution",
           "cloudfront:GetDistributionConfig",
+          "cloudfront:DescribeFunction",
           "cloudfront:GetFunction",
           "cloudfront:GetCachePolicy",
           "cloudfront:GetOriginAccessControl",
