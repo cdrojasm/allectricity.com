@@ -13,7 +13,7 @@ variable "project" {
 variable "quarantine_cors_allowed_origins" {
   description = "Frontend origins allowed to upload files directly to S3 quarantine."
   type        = list(string)
-  default     = ["https://allectricity.com", "https://www.allectricity.com"]
+  default     = ["https://allectricity.com", "https://www.allectricity.com", "https://app.allectricity.com"]
 }
 
 variable "environment" {
@@ -99,7 +99,7 @@ variable "api_lambda_runtime_policy_arn" {
 variable "api_allowed_origins" {
   description = "Browser origins allowed by API Gateway CORS."
   type        = list(string)
-  default     = ["https://allectricity.com", "https://www.allectricity.com"]
+  default     = ["https://allectricity.com", "https://www.allectricity.com", "https://app.allectricity.com"]
 }
 
 variable "api_throttle_rate" {
