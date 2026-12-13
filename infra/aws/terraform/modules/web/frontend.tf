@@ -336,7 +336,9 @@ resource "aws_cloudwatch_log_delivery_destination" "frontend" {
   output_format = "json"
 
   delivery_destination_configuration {
-    destination_resource_arn = aws_s3_bucket.frontend_logs[0].arn
+    # Give CloudFront a bucket prefix so AWS does not inject its implicit
+    # AWSLogs/{account-id}/CloudFront suffix into the delivery configuration.
+    destination_resource_arn = "${aws_s3_bucket.frontend_logs[0].arn}/AWSLogs"
   }
 }
 
