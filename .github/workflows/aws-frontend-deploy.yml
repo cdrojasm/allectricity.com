@@ -31,6 +31,8 @@ jobs:
       AWS_PUBLISH_ROLE_ARN: ${{ vars.AWS_FRONTEND_PUBLISH_ROLE_ARN }}
       FRONTEND_BUCKET: allectricity-${{ inputs.environment }}-frontend
       DISTRIBUTION_ID: ${{ vars.AWS_FRONTEND_DISTRIBUTION_ID }}
+      VITE_POSTHOG_KEY: ${{ vars.VITE_POSTHOG_KEY }}
+      VITE_POSTHOG_HOST: ${{ vars.VITE_POSTHOG_HOST }}
     steps:
       - uses: actions/checkout@v4
 
@@ -39,6 +41,12 @@ jobs:
           test -n "$AWS_REGION" || { echo "AWS_REGION is not configured"; exit 2; }
           test -n "$AWS_PUBLISH_ROLE_ARN" || { echo "AWS_FRONTEND_PUBLISH_ROLE_ARN is not configured in this environment"; exit 2; }
           test -n "$DISTRIBUTION_ID" || { echo "AWS_FRONTEND_DISTRIBUTION_ID is not configured in this environment"; exit 2; }
+          if [ -n "$VITE_POSTHOG_KEY" ] && [ -z "$VITE_POSTHOG_HOST" ]; then
+            echo "VITE_POSTHOG_HOST must be configured when VITE_POSTHOG_KEY is set"; exit 2
+          fi
+          if [ -z "$VITE_POSTHOG_KEY" ] && [ -n "$VITE_POSTHOG_HOST" ]; then
+            echo "VITE_POSTHOG_KEY must be configured when VITE_POSTHOG_HOST is set"; exit 2
+          fi
 
       - uses: actions/setup-node@v4
         with:
@@ -97,4 +105,9 @@ jobs:
             echo "URL: `https://$DOMAIN`"
             echo "Invalidation: `$INVALIDATION_ID` (index.html only)"
             echo "Commit: `$GITHUB_SHA`"
+            if [ -n "$VITE_POSTHOG_KEY" ] && [ -n "$VITE_POSTHOG_HOST" ]; then
+              echo 'PostHog: enabled (pageviews, exceptions and masked session recordings)'
+            else
+              echo 'PostHog: disabled (configure VITE_POSTHOG_KEY and VITE_POSTHOG_HOST in the GitHub staging environment)'
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
