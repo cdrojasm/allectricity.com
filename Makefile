@@ -1,4 +1,5 @@
 COMPOSE = docker compose --env-file .env -f deploy/local/docker/docker-compose.yml
+STAGING_URL ?= https://dkr5o7ojr1lx9.cloudfront.net
 
 .DEFAULT_GOAL := help
 
@@ -52,6 +53,7 @@ help:
 	  '  python-lock    Resolve uv.lock and hash-pinned requirements for each Python image' \
 	  '  frontend-up    Build static files and start Nginx' \
 	  '  frontend-down  Stop the Nginx container' \
+	  '  open-staging   Open the AWS staging frontend in a browser' \
 	  '  local-build    Build local Docker services' \
 	  '  local-up       Build and start local Docker services' \
 	  '  local-down     Stop and remove local Docker services' \
@@ -75,6 +77,10 @@ help:
 .PHONY: local-up local-down local-build test lint
 
 .PHONY: frontend-build frontend-up frontend-down potential-engine potential-engine-profile free-geometry-benchmark optimizer-benchmark security-inventory security-rescan security-runtime-inventory security-lock-inventory python-lock
+
+.PHONY: open-staging
+open-staging:
+	@open "$(STAGING_URL)"
 
 TF_ROOT ?= infra/aws/terraform
 terraform-fmt:
