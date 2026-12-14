@@ -76,7 +76,7 @@ Las líneas discontinuas señalan piezas o conexiones que todavía no forman par
 
 | Componente | Estado | Nota |
 |---|---|---|
-| GitHub Actions + OIDC | Desplegado/configurado | Roles temporales para plan, apply y publicación de imágenes. |
+| GitHub Actions + OIDC | Desplegado/configurado | Roles temporales para plan, apply y publicación separada de imágenes de API y worker. |
 | Bucket S3 de Terraform | Desplegado | Estado remoto y lock de Terraform. |
 | ECR + imagen de API | Desplegado | Tag inmutable por SHA de Git. |
 | ECR + Lambda worker agente | Desplegado y administrado por Terraform en staging | `allectricity-staging-agent-worker`; consume la cola `agent` con lotes de 1 y concurrencia máxima 2. El plan completo no muestra deriva. |
@@ -101,7 +101,7 @@ Las líneas discontinuas señalan piezas o conexiones que todavía no forman par
 ### Orden de habilitación del frontend en staging
 
 1. Fusionar el PR de hosting cuando sus validaciones terminen.
-2. Desde `infra/aws/terraform/bootstrap`, usar el state local ya existente; ejecutar `terraform init` y `terraform plan`, revisar que no proponga recrear el bucket de state, OIDC provider o roles existentes, y solo entonces aplicar. El bootstrap actualiza las políticas Terraform y crea `allectricity-github-frontend-publisher-staging` y `...-production`. Si el state no contiene esos recursos, seguir primero las instrucciones de importación de `infra/aws/terraform/bootstrap/README.md`. No versionar `terraform.tfstate` ni sus backups.
+2. Desde `infra/aws/terraform/bootstrap`, usar el state local ya existente; ejecutar `terraform init` y `terraform plan`, revisar que no proponga recrear el bucket de state, OIDC provider o roles existentes, y solo entonces aplicar. El bootstrap actualiza las políticas Terraform y crea los roles de publicación de frontend y worker. Si el state no contiene esos recursos, seguir primero las instrucciones de importación de `infra/aws/terraform/bootstrap/README.md`. No versionar `terraform.tfstate` ni sus backups.
 3. Copiar el output `github_frontend_publisher_role_arns.staging` a la variable `AWS_FRONTEND_PUBLISH_ROLE_ARN` del entorno GitHub `staging`.
 4. Ejecutar `aws-terraform-deploy` para `staging` con `api_lambda_enabled=true` y `frontend_enabled=true`, revisando el plan antes de confirmar `apply`. Reutilizar el tag SHA de la imagen API actualmente desplegada y sus variables ya configuradas.
 5. Copiar los outputs `frontend_distribution_id` y `frontend_bucket_name` del apply. Añadir el ID como `AWS_FRONTEND_DISTRIBUTION_ID` en el entorno GitHub `staging`.
