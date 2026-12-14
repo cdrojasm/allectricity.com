@@ -287,7 +287,9 @@ class DataAPIClient:
     client for test isolation or to customize botocore configuration.
     """
 
-    _RESUME_RETRY_DELAYS_SECONDS = (0.2, 0.4, 0.8)
+    # Aurora Serverless v2 can take tens of seconds to resume from 0 ACU. Keep
+    # retries bounded, but long enough for the cluster to become available.
+    _RESUME_RETRY_DELAYS_SECONDS = (1, 2, 4, 8, 8, 8, 8, 8, 8, 8, 8, 8)
 
     def __init__(self, resource_arn: str, secret_arn: str, database: str, *,
                  client=None, region_name: str | None = None):
@@ -324,7 +326,7 @@ class DataAPIClient:
         return DataAPITransaction(self, response["transactionId"])
 
     def _with_resume_retry(self, operation):
-        """Retry only Aurora's explicit resume error, for a short bounded interval."""
+        """Retry only Aurora's explicit resume error for a bounded resume window."""
         for delay in (*self._RESUME_RETRY_DELAYS_SECONDS, None):
             try:
                 return operation()
