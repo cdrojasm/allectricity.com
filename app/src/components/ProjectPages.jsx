@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { BrandMark } from "./BrandMark.jsx";
 import { Activity, ArrowDownToLine, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Box, Check, ChevronDown, ChevronRight, CircleHelp, File, FileImage, FileSpreadsheet, FolderOpen, GitBranch, History, Layers, LayoutGrid, MapPin, MessageCircle, Minus, Maximize2, Mic, Network, Paperclip, Plus, Pencil, RotateCcw, Search, Settings2, ShieldCheck, Sparkles, Square, X, Trash2 } from "lucide-react";
 import { DesignStatusBadge, mimeByExtension, uploadableMimeTypes, uploadStatusLabels } from "../shared.jsx";
+import { captureError } from "../observability.js";
 function ForgotPasswordForm({ initialEmail, onBack }) {
   const [email, setEmail] = useState(initialEmail || "");
   const [state, setState] = useState("idle");
@@ -89,16 +90,21 @@ function GoogleSignIn({ onLogin, onError, signup = false }) {
     let live = true;
     async function credential(response) {
       onError("");
+      let status = null;
       try {
         const reply = await fetch("/api/v1/auth/google", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ token: response.credential }),
         });
+        status = reply.status;
         const result = await reply.json();
         if (!reply.ok) throw new Error(typeof result.detail === "string" && /[áéíóúñ]/i.test(result.detail) ? result.detail : "No pudimos entrar con Google. Intenta de nuevo.");
         onLogin(result);
       } catch (err) {
+        if (status === null || status >= 500) {
+          captureError(err, { source: "google-auth", status: status ?? "network_error" });
+        }
         onError(err.message || "No pudimos entrar con Google.");
       }
     }
