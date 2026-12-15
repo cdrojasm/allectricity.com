@@ -60,6 +60,8 @@ _asgi_handler = Mangum(app, lifespan="off")
 
 
 def lambda_handler(event, context):
+    if event.get("source") == "allectricity.lambda.prewarm":
+        return {"statusCode": 200, "body": "warm"}
     try:
         return _asgi_handler(event, context)
     finally:

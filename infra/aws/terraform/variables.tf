@@ -102,6 +102,22 @@ variable "api_lambda_runtime_policy_arn" {
   default     = ""
 }
 
+variable "agent_worker_lambda_enabled" {
+  description = "Create the agent SQS Lambda worker and queue event source mapping."
+  type        = bool
+  default     = false
+}
+
+variable "agent_worker_image_tag" {
+  description = "Immutable Git commit SHA tag already pushed to the agent worker ECR repository."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.agent_worker_image_tag == "" || can(regex("^[0-9a-f]{7,40}$", var.agent_worker_image_tag))
+    error_message = "agent_worker_image_tag must be empty or a short/full lowercase Git commit SHA."
+  }
+}
+
 variable "api_allowed_origins" {
   description = "Browser origins allowed by API Gateway CORS."
   type        = list(string)

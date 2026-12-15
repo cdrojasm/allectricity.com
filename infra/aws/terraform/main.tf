@@ -48,6 +48,21 @@ module "api" {
   throttle_burst      = var.api_throttle_burst
 }
 
+module "agent_worker" {
+  source              = "./modules/agent_worker"
+  name                = local.name
+  environment         = var.environment
+  enabled             = var.agent_worker_lambda_enabled
+  image_tag           = var.agent_worker_image_tag
+  cluster_arn         = module.data.cluster_arn
+  database_name       = module.data.database_name
+  database_secret_arn = module.data.master_user_secret_arn
+  app_secrets_arn     = var.api_app_secrets_arn
+  buckets             = module.storage.bucket_names
+  queue_urls          = module.queues.queue_urls
+  queue_arns          = module.queues.queue_arns
+}
+
 data "aws_caller_identity" "current" {}
 
 module "web" {

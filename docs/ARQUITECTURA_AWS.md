@@ -1,6 +1,6 @@
 # Mapa de infraestructura AWS
 
-Este mapa resume el stack de `infra/aws/terraform` y el estado de staging observado el 11 de diciembre de 2026. Sirve como vista del sistema; Terraform sigue siendo la fuente de verdad para los recursos administrados como código.
+Este mapa resume el stack de `infra/aws/terraform` y el estado de staging observado el 14 de diciembre de 2026. Sirve como vista del sistema; Terraform sigue siendo la fuente de verdad para los recursos administrados como código.
 
 ## Estado actual y destino
 
@@ -36,14 +36,15 @@ flowchart LR
       aurora[(Aurora PostgreSQL Serverless v2\nRDS Data API)]
       s3[(S3 privado\nquarantine · documents · designs\ntemplates · prompts · traces)]
       sqs[SQS\n9 colas + 9 DLQ]
-      workers[Workers Lambda\npendientes]
+      workers[Lambda worker del agente\nstaging activa; otros workers pendientes]
       textract[Textract OCR\npendiente]
       av[Escaneo antivirus\npendiente]
       ses[Amazon SES\npendiente · SCP lo bloquea]
       lambda -->|SQL / conocimiento relacional| aurora
       lambda -->|lectura y escritura de objetos| s3
       lambda -->|tareas asíncronas| sqs
-      sqs -. cuando se desplieguen .-> workers
+      sqs -->|cola agent| workers
+      sqs -. otras colas por conectar .-> workers
       workers -. extracción .-> textract
       s3 -. flujo de cuarentena .-> av
       workers -. correo al migrar el mailer .-> ses
@@ -75,13 +76,14 @@ Las líneas discontinuas señalan piezas o conexiones que todavía no forman par
 
 | Componente | Estado | Nota |
 |---|---|---|
-| GitHub Actions + OIDC | Desplegado/configurado | Roles temporales para plan, apply y publicación de imágenes. |
+| GitHub Actions + OIDC | Desplegado/configurado | Roles temporales para plan, apply y publicación separada de imágenes de API y worker. |
 | Bucket S3 de Terraform | Desplegado | Estado remoto y lock de Terraform. |
 | ECR + imagen de API | Desplegado | Tag inmutable por SHA de Git. |
+| ECR + Lambda worker agente | Desplegado y administrado por Terraform en staging | `allectricity-staging-agent-worker`; consume la cola `agent` con lotes de 1 y concurrencia máxima 2. El plan completo no muestra deriva. |
 | API Gateway HTTP API + Lambda | Desplegado en staging | API validada; preflight CORS devuelve 204 y configuración pública responde 200. |
 | Aurora PostgreSQL Serverless v2 | Desplegado en staging | La API usa RDS Data API; Aurora puede despertar si está auto-pausada. |
 | Buckets S3 de aplicación | Desplegados en staging | Incluye bucket de cuarentena con CORS para `https://app.allectricity.com`. |
-| Colas SQS y DLQ | Desplegadas en staging | Falta desplegar/conectar los consumidores Lambda. |
+| Colas SQS y DLQ | Desplegadas en staging | La cola `agent` ya tiene consumidor Lambda; las otras colas siguen pendientes de sus workers. |
 | Frontend S3 + CloudFront | Implementado en Terraform; pendiente de aplicar | La rama de migración agrega S3 privado, distribución CloudFront, rutas SPA, proxy `/api/*` sin caché y access logs con retención de 30 días. No cambia DNS. |
 | Dominio y TLS | Sigue en Namecheap/Railway | `app.allectricity.com` resuelve a Railway; `api.allectricity.com` no tiene CNAME. La cuenta AWS no tiene zonas Route 53 ni distribuciones CloudFront. Podemos conservar Namecheap y cambiar registros puntualmente durante un cutover revisado. |
 | Correo | Google Workspace + Resend actuales | El MX observado es Google (`smtp.google.com`), SPF incluye Google y DMARC está en `p=none`. Preservar MX para no afectar buzones. La app tiene mailer SES v2, pero SES está bloqueado por SCP: se negó `ses:GetAccount`. |
@@ -99,7 +101,7 @@ Las líneas discontinuas señalan piezas o conexiones que todavía no forman par
 ### Orden de habilitación del frontend en staging
 
 1. Fusionar el PR de hosting cuando sus validaciones terminen.
-2. Desde `infra/aws/terraform/bootstrap`, usar el state local ya existente; ejecutar `terraform init` y `terraform plan`, revisar que no proponga recrear el bucket de state, OIDC provider o roles existentes, y solo entonces aplicar. El bootstrap actualiza las políticas Terraform y crea `allectricity-github-frontend-publisher-staging` y `...-production`. Si el state no contiene esos recursos, seguir primero las instrucciones de importación de `infra/aws/terraform/bootstrap/README.md`. No versionar `terraform.tfstate` ni sus backups.
+2. Desde `infra/aws/terraform/bootstrap`, usar el state local ya existente; ejecutar `terraform init` y `terraform plan`, revisar que no proponga recrear el bucket de state, OIDC provider o roles existentes, y solo entonces aplicar. El bootstrap actualiza las políticas Terraform y crea los roles de publicación de frontend y worker. Si el state no contiene esos recursos, seguir primero las instrucciones de importación de `infra/aws/terraform/bootstrap/README.md`. No versionar `terraform.tfstate` ni sus backups.
 3. Copiar el output `github_frontend_publisher_role_arns.staging` a la variable `AWS_FRONTEND_PUBLISH_ROLE_ARN` del entorno GitHub `staging`.
 4. Ejecutar `aws-terraform-deploy` para `staging` con `api_lambda_enabled=true` y `frontend_enabled=true`, revisando el plan antes de confirmar `apply`. Reutilizar el tag SHA de la imagen API actualmente desplegada y sus variables ya configuradas.
 5. Copiar los outputs `frontend_distribution_id` y `frontend_bucket_name` del apply. Añadir el ID como `AWS_FRONTEND_DISTRIBUTION_ID` en el entorno GitHub `staging`.

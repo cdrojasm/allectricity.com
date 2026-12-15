@@ -22,4 +22,6 @@ Los archivos `github_oidc.tf` y `github_oidc_outputs.tf` definen el provider, ro
 
 Después del apply inicial, obtener los valores así: `terraform -chdir=infra/aws/terraform/bootstrap output -raw github_terraform_plan_role_arn` → repository variable `AWS_TERRAFORM_PLAN_ROLE_ARN`; `terraform -chdir=infra/aws/terraform/bootstrap output -json github_terraform_apply_role_arns` → variable `AWS_TERRAFORM_ROLE_ARN` en el environment homónimo. `state_bucket_name` y `aws_region` deben coincidir con `AWS_TF_STATE_BUCKET` y `AWS_REGION` del workflow.
 
+Para publicar la imagen del worker del agente, obtener `terraform -chdir=infra/aws/terraform/bootstrap output -json github_agent_worker_image_publisher_role_arns` y guardar cada ARN como `AWS_AGENT_WORKER_PUBLISH_ROLE_ARN` en el GitHub Environment correspondiente. Ese rol solo puede publicar a `allectricity-<environment>-agent-worker`; el workflow manual `aws-agent-worker-image-publish` etiqueta la imagen con el SHA de Git. El rol de Terraform plan/apply incluye lectura y administración acotadas del repositorio ECR, Lambda, event source mapping, logs, rol y política IAM del worker.
+
 Ver [GITHUB_OIDC.md](../GITHUB_OIDC.md) para issuer, audience, subjects exactos, permisos de state/lockfile, scope de policies y pasos de configuración y verificación.

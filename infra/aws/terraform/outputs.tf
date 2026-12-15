@@ -31,6 +31,18 @@ output "api_lambda_function_name" {
   value = module.api.function_name
 }
 
+output "agent_worker_ecr_repository_url" {
+  value = module.agent_worker.ecr_repository_url
+}
+
+output "agent_worker_lambda_function_name" {
+  value = module.agent_worker.function_name
+}
+
+output "agent_worker_event_source_mapping_uuid" {
+  value = module.agent_worker.event_source_mapping_uuid
+}
+
 output "api_endpoint" {
   description = "API Gateway HTTP API endpoint; null until api_lambda_enabled=true."
   value       = module.api.api_url
