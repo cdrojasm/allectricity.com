@@ -72,7 +72,7 @@ resource "aws_iam_policy" "github_agent_worker_image_plan_read" {
       {
         Sid      = "ReadStagingAgentWorkerEventSourceMappingForPlan"
         Effect   = "Allow"
-        Action   = "lambda:GetEventSourceMapping"
+        Action   = ["lambda:GetEventSourceMapping", "lambda:ListTags"]
         Resource = "arn:${data.aws_partition.current.partition}:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:event-source-mapping:*"
       },
       {
