@@ -81,6 +81,9 @@ def _run_task(task_name: str, args: list, kwargs: dict):
 
 def lambda_handler(event, _context):
     """Process one SQS event batch and return Lambda's partial-batch response."""
+    if event.get("source") == "allectricity.lambda.prewarm":
+        return {"batchItemFailures": []}
+
     failures = []
     for record in event.get("Records", []):
         message_id = record.get("messageId")

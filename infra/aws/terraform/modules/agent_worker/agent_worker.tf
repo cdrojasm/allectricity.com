@@ -212,3 +212,27 @@ resource "aws_lambda_event_source_mapping" "agent_queue" {
   scaling_config { maximum_concurrency = var.maximum_concurrency }
   enabled = true
 }
+
+resource "aws_cloudwatch_event_rule" "prewarm" {
+  count               = var.enabled ? 1 : 0
+  name                = "${local.function_name}-prewarm"
+  description         = "Keep the ${var.environment} agent worker Lambda environment warm."
+  schedule_expression = "rate(5 minutes)"
+}
+
+resource "aws_cloudwatch_event_target" "prewarm" {
+  count     = var.enabled ? 1 : 0
+  rule      = aws_cloudwatch_event_rule.prewarm[0].name
+  target_id = "${local.function_name}-prewarm"
+  arn       = aws_lambda_function.worker[0].arn
+  input     = jsonencode({ source = "allectricity.lambda.prewarm" })
+}
+
+resource "aws_lambda_permission" "allow_prewarm" {
+  count         = var.enabled ? 1 : 0
+  statement_id  = "AllowEventBridgePrewarm"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.worker[0].function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.prewarm[0].arn
+}
