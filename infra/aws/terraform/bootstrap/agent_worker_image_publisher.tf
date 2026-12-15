@@ -46,7 +46,7 @@ resource "aws_iam_policy" "github_agent_worker_image_plan_read" {
       {
         Sid    = "ReadEnvironmentAgentWorkerEcrRepositories"
         Effect = "Allow"
-        Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy"]
+        Action = ["ecr:DescribeRepositories", "ecr:ListTagsForResource", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy"]
         Resource = [
           for environment in local.environments : local.agent_worker_repository_arns[environment]
         ]
