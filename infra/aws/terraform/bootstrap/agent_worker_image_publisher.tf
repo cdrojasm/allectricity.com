@@ -36,9 +36,9 @@ resource "aws_iam_role_policy" "github_agent_worker_image_publisher" {
   })
 }
 
-resource "aws_iam_role_policy" "github_agent_worker_image_plan_read" {
-  name = "allectricity-github-agent-worker-image-plan-read"
-  role = aws_iam_role.github_terraform_plan.id
+resource "aws_iam_policy" "github_agent_worker_image_plan_read" {
+  name        = "allectricity-github-agent-worker-image-plan-read"
+  description = "Read agent worker resources and ECR repositories for Terraform plans."
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -85,35 +85,49 @@ resource "aws_iam_role_policy" "github_agent_worker_image_plan_read" {
   })
 }
 
-resource "aws_iam_role_policy" "github_agent_worker_terraform_apply" {
-  name = "allectricity-github-agent-worker-terraform-apply"
-  role = aws_iam_role.github_terraform_apply["staging"].id
+resource "aws_iam_role_policy_attachment" "github_agent_worker_image_plan_read" {
+  role       = aws_iam_role.github_terraform_plan.name
+  policy_arn = aws_iam_policy.github_agent_worker_image_plan_read.arn
+}
+
+resource "aws_iam_policy" "github_agent_worker_terraform_apply" {
+  for_each    = local.environments
+  name        = "allectricity-github-agent-worker-terraform-apply-${each.key}"
+  description = "Manage the ${each.key} agent worker Terraform resources."
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
-        Sid    = "ManageStagingAgentWorkerExecutionRole"
+        Sid    = "ManageEnvironmentAgentWorkerRepository"
         Effect = "Allow"
         Action = [
-          "iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:UpdateAssumeRolePolicy",
-          "iam:TagRole", "iam:UntagRole", "iam:AttachRolePolicy", "iam:DetachRolePolicy",
-          "iam:ListAttachedRolePolicies", "iam:PassRole", "iam:ListInstanceProfilesForRole",
+          "ecr:CreateRepository", "ecr:DescribeRepositories", "ecr:ListTagsForResource", "ecr:TagResource",
+          "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy",
         ]
+        Resource = local.agent_worker_repository_arns[each.key]
+      },
+      ], each.key == "staging" ? [
+      {
+        Sid      = "ManageStagingAgentWorkerExecutionRole"
+        Effect   = "Allow"
+        Action   = ["iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:UpdateAssumeRolePolicy", "iam:TagRole", "iam:UntagRole", "iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:ListAttachedRolePolicies", "iam:PassRole", "iam:ListInstanceProfilesForRole"]
         Resource = local.staging_agent_worker_role_arn
       },
       {
-        Sid    = "ManageStagingAgentWorkerRuntimePolicy"
-        Effect = "Allow"
-        Action = [
-          "iam:CreatePolicy", "iam:DeletePolicy", "iam:GetPolicy", "iam:GetPolicyVersion",
-          "iam:ListPolicyVersions", "iam:CreatePolicyVersion", "iam:DeletePolicyVersion",
-          "iam:SetDefaultPolicyVersion", "iam:TagPolicy", "iam:UntagPolicy", "iam:ListEntitiesForPolicy",
-        ]
+        Sid      = "ManageStagingAgentWorkerRuntimePolicy"
+        Effect   = "Allow"
+        Action   = ["iam:CreatePolicy", "iam:DeletePolicy", "iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions", "iam:CreatePolicyVersion", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion", "iam:TagPolicy", "iam:UntagPolicy", "iam:ListEntitiesForPolicy"]
         Resource = local.staging_agent_worker_policy_arn
       },
-    ]
+    ] : [])
   })
+}
+
+resource "aws_iam_role_policy_attachment" "github_agent_worker_terraform_apply" {
+  for_each   = local.environments
+  role       = aws_iam_role.github_terraform_apply[each.key].name
+  policy_arn = aws_iam_policy.github_agent_worker_terraform_apply[each.key].arn
 }
 
 output "github_agent_worker_image_publisher_role_arns" {

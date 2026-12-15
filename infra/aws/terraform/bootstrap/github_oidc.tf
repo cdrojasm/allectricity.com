@@ -226,12 +226,6 @@ locals {
         Resource = [for environment in local.environments : local.api_repository_arns[environment]]
       },
       {
-        Sid      = "ReadAgentWorkerRepositoryMetadata"
-        Effect   = "Allow"
-        Action   = ["ecr:DescribeRepositories", "ecr:ListTagsForResource", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy"]
-        Resource = [for environment in local.environments : local.agent_worker_repository_arns[environment]]
-      },
-      {
         Sid    = "ReadCurrentTerraformResources"
         Effect = "Allow"
         Action = [
@@ -440,21 +434,6 @@ locals {
             "ecr:GetRepositoryPolicy",
           ]
           Resource = local.api_repository_arns[environment]
-        },
-        {
-          Sid    = "ManageEnvironmentAgentWorkerRepository"
-          Effect = "Allow"
-          Action = [
-            "ecr:CreateRepository",
-            "ecr:DescribeRepositories",
-            "ecr:ListTagsForResource",
-            "ecr:TagResource",
-            "ecr:PutLifecyclePolicy",
-            "ecr:SetRepositoryPolicy",
-            "ecr:GetLifecyclePolicy",
-            "ecr:GetRepositoryPolicy",
-          ]
-          Resource = local.agent_worker_repository_arns[environment]
         },
         {
           Sid    = "ReadEnvironmentNetworkResources"
