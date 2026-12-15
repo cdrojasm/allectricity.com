@@ -52,6 +52,18 @@ resource "aws_iam_policy" "github_agent_worker_image_plan_read" {
         ]
       },
       {
+        Sid      = "ReadEnvironmentLambdaPrewarmRules"
+        Effect   = "Allow"
+        Action   = ["events:DescribeRule", "events:ListTagsForResource"]
+        Resource = flatten([for environment in local.environments : local.lambda_prewarm_rule_arns[environment]])
+      },
+      {
+        Sid      = "ReadEnvironmentLambdaPrewarmTargets"
+        Effect   = "Allow"
+        Action   = "events:ListTargetsByRule"
+        Resource = flatten([for environment in local.environments : local.lambda_prewarm_rule_arns[environment]])
+      },
+      {
         Sid      = "ReadStagingAgentWorkerExecutionRoleForPlan"
         Effect   = "Allow"
         Action   = ["iam:GetRole", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies"]
@@ -108,22 +120,16 @@ resource "aws_iam_policy" "github_agent_worker_terraform_apply" {
         Resource = local.agent_worker_repository_arns[each.key]
       },
       {
-        Sid    = "ManageEnvironmentLambdaPrewarmRules"
-        Effect = "Allow"
-        Action = ["events:DeleteRule", "events:DescribeRule", "events:ListTagsForResource", "events:PutRule", "events:TagResource", "events:UntagResource"]
-        Resource = [
-          "arn:${data.aws_partition.current.partition}:events:${var.aws_region}:${data.aws_caller_identity.current.account_id}:rule/allectricity-${each.key}-api-prewarm",
-          "arn:${data.aws_partition.current.partition}:events:${var.aws_region}:${data.aws_caller_identity.current.account_id}:rule/allectricity-${each.key}-agent-worker-prewarm",
-        ]
+        Sid      = "ManageEnvironmentLambdaPrewarmRules"
+        Effect   = "Allow"
+        Action   = ["events:DeleteRule", "events:DescribeRule", "events:ListTagsForResource", "events:PutRule", "events:TagResource", "events:UntagResource"]
+        Resource = local.lambda_prewarm_rule_arns[each.key]
       },
       {
-        Sid    = "ManageEnvironmentLambdaPrewarmTargets"
-        Effect = "Allow"
-        Action = ["events:ListTargetsByRule", "events:PutTargets", "events:RemoveTargets"]
-        Resource = [
-          "arn:${data.aws_partition.current.partition}:events:${var.aws_region}:${data.aws_caller_identity.current.account_id}:rule/allectricity-${each.key}-api-prewarm",
-          "arn:${data.aws_partition.current.partition}:events:${var.aws_region}:${data.aws_caller_identity.current.account_id}:rule/allectricity-${each.key}-agent-worker-prewarm",
-        ]
+        Sid      = "ManageEnvironmentLambdaPrewarmTargets"
+        Effect   = "Allow"
+        Action   = ["events:ListTargetsByRule", "events:PutTargets", "events:RemoveTargets"]
+        Resource = local.lambda_prewarm_rule_arns[each.key]
       },
       ], each.key == "staging" ? [
       {

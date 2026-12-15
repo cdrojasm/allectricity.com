@@ -47,6 +47,13 @@ locals {
     "arn:${data.aws_partition.current.partition}:ecr:${var.aws_region}:${data.aws_caller_identity.current.account_id}:repository/allectricity-${environment}-agent-worker"
   }
 
+  lambda_prewarm_rule_arns = {
+    for environment in local.environments : environment => [
+      for function in ["api", "agent-worker"] :
+      "arn:${data.aws_partition.current.partition}:events:${var.aws_region}:${data.aws_caller_identity.current.account_id}:rule/allectricity-${environment}-${function}-prewarm"
+    ]
+  }
+
   staging_api_lambda_arn             = "arn:${data.aws_partition.current.partition}:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:allectricity-staging-api"
   staging_agent_worker_lambda_arn    = "arn:${data.aws_partition.current.partition}:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:allectricity-staging-agent-worker"
   staging_agent_worker_role_arn      = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/allectricity-staging-agent-worker-execution"
