@@ -52,6 +52,18 @@ resource "aws_iam_policy" "github_agent_worker_image_plan_read" {
         ]
       },
       {
+        Sid      = "ReadEnvironmentLambdaPrewarmRules"
+        Effect   = "Allow"
+        Action   = ["events:DescribeRule", "events:ListTagsForResource"]
+        Resource = flatten([for environment in local.environments : local.lambda_prewarm_rule_arns[environment]])
+      },
+      {
+        Sid      = "ReadEnvironmentLambdaPrewarmTargets"
+        Effect   = "Allow"
+        Action   = "events:ListTargetsByRule"
+        Resource = flatten([for environment in local.environments : local.lambda_prewarm_rule_arns[environment]])
+      },
+      {
         Sid      = "ReadStagingAgentWorkerExecutionRoleForPlan"
         Effect   = "Allow"
         Action   = ["iam:GetRole", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies"]
@@ -106,6 +118,18 @@ resource "aws_iam_policy" "github_agent_worker_terraform_apply" {
           "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy",
         ]
         Resource = local.agent_worker_repository_arns[each.key]
+      },
+      {
+        Sid      = "ManageEnvironmentLambdaPrewarmRules"
+        Effect   = "Allow"
+        Action   = ["events:DeleteRule", "events:DescribeRule", "events:ListTagsForResource", "events:PutRule", "events:TagResource", "events:UntagResource"]
+        Resource = local.lambda_prewarm_rule_arns[each.key]
+      },
+      {
+        Sid      = "ManageEnvironmentLambdaPrewarmTargets"
+        Effect   = "Allow"
+        Action   = ["events:ListTargetsByRule", "events:PutTargets", "events:RemoveTargets"]
+        Resource = local.lambda_prewarm_rule_arns[each.key]
       },
       ], each.key == "staging" ? [
       {
