@@ -11,8 +11,6 @@ import logging
 import os
 from datetime import datetime, timezone
 
-import boto3
-
 logger = logging.getLogger(__name__)
 
 
@@ -21,6 +19,8 @@ def _load_app_secrets():
     secret_arn = os.environ.get("SPAT_APP_SECRETS_ARN")
     if not secret_arn:
         raise RuntimeError("SPAT_APP_SECRETS_ARN must identify the application secret")
+
+    import boto3
 
     response = boto3.client("secretsmanager", region_name=os.getenv("AWS_REGION")).get_secret_value(
         SecretId=secret_arn
@@ -44,7 +44,8 @@ def _load_app_secrets():
         os.environ.setdefault(key, value)
 
 
-_load_app_secrets()
+if os.getenv("SPAT_RUNTIME") == "aws":
+    _load_app_secrets()
 
 
 def _parse_message(record: dict) -> dict:
