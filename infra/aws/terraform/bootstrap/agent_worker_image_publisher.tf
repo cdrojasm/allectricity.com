@@ -107,6 +107,24 @@ resource "aws_iam_policy" "github_agent_worker_terraform_apply" {
         ]
         Resource = local.agent_worker_repository_arns[each.key]
       },
+      {
+        Sid    = "ManageEnvironmentLambdaPrewarmRules"
+        Effect = "Allow"
+        Action = ["events:DeleteRule", "events:DescribeRule", "events:ListTagsForResource", "events:PutRule", "events:TagResource", "events:UntagResource"]
+        Resource = [
+          "arn:${data.aws_partition.current.partition}:events:${var.aws_region}:${data.aws_caller_identity.current.account_id}:rule/allectricity-${each.key}-api-prewarm",
+          "arn:${data.aws_partition.current.partition}:events:${var.aws_region}:${data.aws_caller_identity.current.account_id}:rule/allectricity-${each.key}-agent-worker-prewarm",
+        ]
+      },
+      {
+        Sid    = "ManageEnvironmentLambdaPrewarmTargets"
+        Effect = "Allow"
+        Action = ["events:ListTargetsByRule", "events:PutTargets", "events:RemoveTargets"]
+        Resource = [
+          "arn:${data.aws_partition.current.partition}:events:${var.aws_region}:${data.aws_caller_identity.current.account_id}:rule/allectricity-${each.key}-api-prewarm",
+          "arn:${data.aws_partition.current.partition}:events:${var.aws_region}:${data.aws_caller_identity.current.account_id}:rule/allectricity-${each.key}-agent-worker-prewarm",
+        ]
+      },
       ], each.key == "staging" ? [
       {
         Sid      = "ManageStagingAgentWorkerExecutionRole"
